@@ -520,6 +520,46 @@
     .modal p { font-size: 13px; color: var(--muted); margin-bottom: 1.25rem; line-height: 1.5; }
     .modal-btns { display: flex; gap: 8px; justify-content: center; }
 
+    /* ── Ads ── */
+    .ad-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 6px 0;
+      min-height: 102px;
+      overflow: hidden;
+    }
+    .ad-bar-bottom {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 6px 0;
+      min-height: 102px;
+      overflow: hidden;
+      margin-top: 1.5rem;
+    }
+    /* On mobile, scale down the 728px banner to fit */
+    @media (max-width: 740px) {
+      .ad-bar, .ad-bar-bottom {
+        transform-origin: top center;
+      }
+      .ad-scaler {
+        transform-origin: top left;
+        transform: scale(0.45);
+        width: 728px;
+        height: 90px;
+        margin: 0 auto;
+      }
+      .ad-bar, .ad-bar-bottom {
+        min-height: 48px;
+        overflow: hidden;
+      }
+    }
+
     /* ── Responsive ── */
     @media (max-width: 500px) {
       .header-stats { display: none; }
@@ -541,6 +581,22 @@
     <div class="stat-chip">♂ <strong id="stat-male">—</strong></div>
   </div>
 </header>
+
+<!-- Ad Top -->
+<div class="ad-bar">
+  <div class="ad-scaler">
+    <script>
+      atOptions = {
+        'key' : '6e4c5600594cd520f3c1d7874ae3210b',
+        'format' : 'iframe',
+        'height' : 90,
+        'width' : 728,
+        'params' : {}
+      };
+    </script>
+    <script src="https://mistletoeframesethel.com/6e4c5600594cd520f3c1d7874ae3210b/invoke.js"></script>
+  </div>
+</div>
 
 <div class="container">
   <nav class="tabs">
@@ -633,6 +689,22 @@
     <div id="my-skins-content">
       <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
     </div>
+  </div>
+</div>
+
+<!-- Ad Bottom -->
+<div class="ad-bar-bottom">
+  <div class="ad-scaler">
+    <script>
+      atOptions = {
+        'key' : '6e4c5600594cd520f3c1d7874ae3210b',
+        'format' : 'iframe',
+        'height' : 90,
+        'width' : 728,
+        'params' : {}
+      };
+    </script>
+    <script src="https://mistletoeframesethel.com/6e4c5600594cd520f3c1d7874ae3210b/invoke.js"></script>
   </div>
 </div>
 
