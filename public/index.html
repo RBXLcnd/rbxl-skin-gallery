@@ -588,6 +588,90 @@
     }
     .search-results-title { font-family: 'Syne', sans-serif; font-weight: 700; font-size: 16px; }
 
+    /* ── Card animation ── */
+    @keyframes cardIn {
+      from { opacity: 0; transform: translateY(14px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .skin-card { animation: cardIn 0.25s ease; }
+
+    /* ── Featured badge ── */
+    .featured-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 600;
+      background: rgba(255,200,0,0.15); color: #ffc800;
+      border: 1px solid rgba(255,200,0,0.3);
+      border-radius: 20px; padding: 2px 9px; margin-bottom: 4px;
+    }
+
+    /* ── Dark/light toggle ── */
+    .theme-btn {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 16px;
+      width: 34px; height: 34px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.15s;
+      flex-shrink: 0;
+    }
+    .theme-btn:hover { background: var(--surface3); }
+
+    /* ── Lightbox ── */
+    .lightbox {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.88);
+      z-index: 300;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 90vw; max-height: 75vh;
+      border-radius: 16px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+    }
+    .lightbox-name {
+      color: #fff;
+      font-family: 'Syne', sans-serif;
+      font-weight: 700;
+      font-size: 20px;
+    }
+    .lightbox-close {
+      position: absolute; top: 16px; right: 16px;
+      background: rgba(255,255,255,0.1);
+      border: none; color: white;
+      font-size: 22px; width: 40px; height: 40px;
+      border-radius: 50%; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .lightbox-close:hover { background: rgba(255,255,255,0.2); }
+    .skin-avatar { cursor: pointer; transition: transform 0.15s; }
+    .skin-avatar:hover { transform: scale(1.05); }
+
+    /* ── Admin panel ── */
+    .admin-login { max-width: 320px; margin: 0 auto; }
+    .admin-grid { display: flex; flex-direction: column; gap: 8px; }
+    .admin-item {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 10px 14px;
+    }
+    .admin-item.featured-item { border-color: rgba(255,200,0,0.3); }
+    .admin-info { flex: 1; min-width: 0; }
+    .admin-name { font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .admin-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .admin-avatar { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; background: var(--surface2); flex-shrink: 0; }
+    .admin-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .btn-star { background: rgba(255,200,0,0.1); color: #ffc800; border: 1px solid rgba(255,200,0,0.2); }
+    .btn-star:hover { background: rgba(255,200,0,0.2); }
+    .btn-star.active { background: rgba(255,200,0,0.25); border-color: rgba(255,200,0,0.5); }
+
     /* ── Responsive ── */
     @media (max-width: 500px) {
       .header-stats { display: none; }
@@ -603,10 +687,13 @@
     <span class="logo-icon">🎮</span>
     RBXL<span class="logo-accent"> Skin Gallery</span>
   </div>
-  <div class="header-stats" id="header-stats">
-    <div class="stat-chip"><strong id="stat-total">—</strong> skins</div>
-    <div class="stat-chip">♀ <strong id="stat-female">—</strong></div>
-    <div class="stat-chip">♂ <strong id="stat-male">—</strong></div>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <div class="header-stats" id="header-stats">
+      <div class="stat-chip"><strong id="stat-total">—</strong> skins</div>
+      <div class="stat-chip">♀ <strong id="stat-female">—</strong></div>
+      <div class="stat-chip">♂ <strong id="stat-male">—</strong></div>
+    </div>
+    <button class="theme-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle light/dark mode">🌙</button>
   </div>
 </header>
 
@@ -631,6 +718,7 @@
     <button class="tab-btn" onclick="showTab('favourites')"><span class="tab-icon">⭐</span> Favs</button>
     <button class="tab-btn" onclick="showTab('submit')"><span class="tab-icon">📤</span> Submit</button>
     <button class="tab-btn" onclick="showTab('mine')"><span class="tab-icon">👤</span> Mine</button>
+    <button class="tab-btn" onclick="showTab('admin')"><span class="tab-icon">🛡️</span> Admin</button>
   </nav>
 
   <!-- ── Persistent Search Bar ── -->
@@ -736,6 +824,29 @@
       <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
     </div>
   </div>
+
+  <!-- ── ADMIN ── -->
+  <div class="panel" id="panel-admin">
+    <div id="admin-content">
+      <div class="admin-login">
+        <div class="form-card">
+          <div class="form-title">🛡️ Admin Access</div>
+          <div class="form-group">
+            <label class="form-label">Password</label>
+            <input class="form-input" id="admin-pw" type="password" placeholder="Enter admin password" onkeydown="if(event.key==='Enter')adminLogin()">
+          </div>
+          <button class="btn btn-primary btn-full" onclick="adminLogin()">Login</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+  <button class="lightbox-close" onclick="closeLightbox()">✕</button>
+  <img id="lightbox-img" src="" alt="">
+  <div class="lightbox-name" id="lightbox-name"></div>
 </div>
 
 <!-- Ad Native: all screens -->
@@ -768,11 +879,12 @@
   let previewTimer = null;
   let searchTimer = null;
   let pendingDeleteId = null;
+  let searchPool = [];
+  let adminAuthed = false;
 
-  // ── Session ID (unique per browser, stored in localStorage) ──
+  // ── Session ID ───────────────────────────────────────────────
   let SESSION_ID = localStorage.getItem('rbxl_session_id');
   if (!SESSION_ID) {
-    // Generate a UUID in the browser
     SESSION_ID = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
       const r = Math.random() * 16 | 0;
       return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
@@ -780,7 +892,23 @@
     localStorage.setItem('rbxl_session_id', SESSION_ID);
   }
 
-  // ── API (always sends session ID) ────────────────────────────
+  // ── Theme ────────────────────────────────────────────────────
+  function initTheme() {
+    const saved = localStorage.getItem('rbxl_theme') || 'dark';
+    applyTheme(saved);
+  }
+  function applyTheme(t) {
+    document.documentElement.classList.toggle('light', t === 'light');
+    const btn = document.getElementById('theme-btn');
+    if (btn) btn.textContent = t === 'light' ? '🌙' : '☀️';
+    localStorage.setItem('rbxl_theme', t);
+  }
+  function toggleTheme() {
+    const isLight = document.documentElement.classList.contains('light');
+    applyTheme(isLight ? 'dark' : 'light');
+  }
+
+  // ── API ──────────────────────────────────────────────────────
   async function api(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json', 'x-session-id': SESSION_ID, ...(opts.headers || {}) };
     const r = await fetch(path, { ...opts, headers });
@@ -796,20 +924,18 @@
   }
 
   // ── Tabs ─────────────────────────────────────────────────────
-  const ALL_TABS = ['browse', 'top', 'favourites', 'submit', 'mine', 'search'];
+  const ALL_TABS = ['browse', 'top', 'favourites', 'submit', 'mine', 'search', 'admin'];
+  const MAIN_TABS = ['browse', 'top', 'favourites', 'submit', 'mine', 'admin'];
   function showTab(name) {
-    // Only highlight tab buttons for the 5 main tabs
-    const mainTabs = ['browse', 'top', 'favourites', 'submit', 'mine'];
-    document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', mainTabs[i] === name));
+    document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', MAIN_TABS[i] === name));
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     document.getElementById('panel-' + name).classList.add('active');
-    if (name !== 'search') {
-      document.getElementById('search-input').value = '';
-    }
+    if (name !== 'search') document.getElementById('search-input').value = '';
     if (name === 'browse' && pool.length === 0) loadSkins();
-    if (name === 'top') loadTop('any', document.querySelector('#panel-top .filter-pill.active') || document.querySelector('#panel-top .filter-pill'));
+    if (name === 'top') loadTop('any', document.querySelector('#panel-top .filter-pill') );
     if (name === 'favourites') loadFavourites();
     if (name === 'mine') loadMine();
+    if (name === 'admin') loadAdminPanel();
   }
 
   // ── Browse ───────────────────────────────────────────────────
@@ -848,7 +974,7 @@
     display.innerHTML = buildSkinCard(p, 'browse');
   }
 
-  // ── Skin card builder ─────────────────────────────────────────
+  // ── Skin card ────────────────────────────────────────────────
   function buildSkinCard(p, context) {
     const date = new Date(p.createdAt).toLocaleDateString('en-GB');
     const likedClass = p.voted === 'like' ? ' voted' : '';
@@ -856,12 +982,16 @@
     const favClass = p.favourited ? ' active' : '';
     const descText = p.description === '.' ? 'No description provided.' : p.description;
     const descClass = p.description === '.' ? ' placeholder' : '';
+    const featuredBadge = p.featured ? `<div class="featured-badge">⭐ Featured</div>` : '';
     return `
       <div class="skin-card">
         <div class="skin-card-accent ${p.gender}"></div>
         <div class="skin-card-body">
+          ${featuredBadge}
           <div class="skin-header">
-            ${p.avatarUrl ? `<img class="skin-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onerror="this.style.display='none'">` : `<div class="skin-avatar-placeholder">🎮</div>`}
+            ${p.avatarUrl
+              ? `<img class="skin-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onclick="openLightbox('${p.avatarUrl}','${escHtml(p.username)}')" onerror="this.style.display='none'">`
+              : `<div class="skin-avatar-placeholder">🎮</div>`}
             <div class="skin-meta">
               <div class="skin-username">${escHtml(p.username)}</div>
               <div class="skin-badges"><span class="badge badge-${p.gender}">${GENDER_EMOJI[p.gender]} ${GENDER_LABEL[p.gender]}</span></div>
@@ -885,6 +1015,17 @@
       </div>`;
   }
 
+  // ── Lightbox ─────────────────────────────────────────────────
+  function openLightbox(url, name) {
+    document.getElementById('lightbox-img').src = url;
+    document.getElementById('lightbox-name').textContent = name;
+    document.getElementById('lightbox').classList.add('open');
+  }
+  function closeLightbox() {
+    document.getElementById('lightbox').classList.remove('open');
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+
   // ── Vote ─────────────────────────────────────────────────────
   async function vote(id, type, context) {
     const data = await api(`/api/skins/${id}/vote`, { method: 'POST', body: JSON.stringify({ type }) });
@@ -902,15 +1043,13 @@
     if (idx >= 0) pool[idx] = updated;
   }
 
-  // ── Favourite ─────────────────────────────────────────────────
+  // ── Favourite ────────────────────────────────────────────────
   async function toggleFav(id, context) {
     const data = await api(`/api/skins/${id}/favourite`, { method: 'POST' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    const faved = data.favourited;
-    // Update pool
     const idx = pool.findIndex(p => p.id === id);
-    if (idx >= 0) pool[idx].favourited = faved;
-    showToast(faved ? '⭐ Added to favourites!' : '✖️ Removed from favourites', faved ? 'success' : '');
+    if (idx >= 0) pool[idx].favourited = data.favourited;
+    showToast(data.favourited ? '⭐ Added to favourites!' : '✖️ Removed from favourites', data.favourited ? 'success' : '');
     if (context === 'browse') renderCurrent();
     else if (context === 'search') reRenderSearch();
     else if (context === 'favourites') loadFavourites();
@@ -925,17 +1064,10 @@
   }
 
   // ── Search ───────────────────────────────────────────────────
-  let searchPool = [];
-
   function onSearch() {
     clearTimeout(searchTimer);
     const q = document.getElementById('search-input').value.trim();
-    if (!q) {
-      // Go back to browse when search is cleared
-      showTab('browse');
-      return;
-    }
-    // Switch to search panel immediately
+    if (!q) { showTab('browse'); return; }
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     document.getElementById('panel-search').classList.add('active');
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -967,10 +1099,6 @@
     showTab('browse');
   }
 
-  function closeSearch() {
-    clearSearch();
-  }
-
   // ── Top 10 ───────────────────────────────────────────────────
   async function loadTop(gender, btn) {
     if (btn) {
@@ -978,7 +1106,8 @@
       btn.classList.add('active');
     }
     document.getElementById('top-list').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
-    const data = await api(`/api/skins/top?gender=${gender}`);
+    const g = gender || 'any';
+    const data = await api(`/api/skins/top?gender=${g}`);
     renderTop(data);
   }
 
@@ -987,13 +1116,12 @@
     if (!list.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">🏆</div><div class="empty-text">No skins found.</div></div>'; return; }
     el.innerHTML = list.map((p, i) => {
       const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `<span class="rank-num">#${i + 1}</span>`;
-      const sc = p.score;
       return `<div class="rank-item" onclick="jumpTo('${p.id}')">
         <span class="rank-medal">${medal}</span>
         ${p.avatarUrl ? `<img class="rank-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onerror="this.style.display='none'">` : ''}
         <div class="rank-info">
           <div class="rank-name">${escHtml(p.username)} ${GENDER_EMOJI[p.gender]}</div>
-          <div class="rank-score"><span class="pos">👍 ${p.likes}</span> &nbsp;<span class="neg">👎 ${p.dislikes}</span> &nbsp; ⭐ ${sc >= 0 ? '+' : ''}${sc}</div>
+          <div class="rank-score"><span class="pos">👍 ${p.likes}</span> &nbsp;<span class="neg">👎 ${p.dislikes}</span> &nbsp; ⭐ ${p.score >= 0 ? '+' : ''}${p.score}</div>
         </div>
       </div>`;
     }).join('');
@@ -1014,10 +1142,7 @@
     document.getElementById('favs-content').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     const data = await api('/api/skins/favourites');
     const el = document.getElementById('favs-content');
-    if (!data.length) {
-      el.innerHTML = '<div class="empty"><div class="empty-icon">⭐</div><div class="empty-text">No favourites yet.<br>Tap ⭐ on any skin to save it here.</div></div>';
-      return;
-    }
+    if (!data.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">⭐</div><div class="empty-text">No favourites yet.<br>Tap ⭐ on any skin to save it here.</div></div>'; return; }
     el.innerHTML = data.map(p => buildSkinCard(p, 'favourites')).join('');
   }
 
@@ -1032,8 +1157,7 @@
         const r1 = await fetch('https://users.roblox.com/v1/usernames/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usernames: [val], excludeBannedUsers: false }) });
         const d1 = await r1.json();
         if (!d1?.data?.[0]?.id) return;
-        const uid = d1.data[0].id;
-        const r2 = await fetch(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${uid}&size=420x420&format=Png&isCircular=false`);
+        const r2 = await fetch(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${d1.data[0].id}&size=420x420&format=Png&isCircular=false`);
         const d2 = await r2.json();
         const url = d2?.data?.[0]?.imageUrl;
         if (url) { document.getElementById('preview-img').src = url; document.getElementById('preview-wrap').classList.add('visible'); }
@@ -1048,19 +1172,15 @@
     if (!username) { showToast('❌ Enter a Roblox username', 'error'); return; }
     if (!description) { showToast('❌ Add a description', 'error'); return; }
     const btn = document.getElementById('btn-submit');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> Fetching avatar...';
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Fetching avatar...';
     const data = await api('/api/skins', { method: 'POST', body: JSON.stringify({ username, gender, description }) });
-    btn.disabled = false;
-    btn.innerHTML = '📤 Submit Skin';
+    btn.disabled = false; btn.innerHTML = '📤 Submit Skin';
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     document.getElementById('inp-username').value = '';
     document.getElementById('inp-desc').value = '';
     document.getElementById('preview-wrap').classList.remove('visible');
     showToast('✅ Skin submitted!', 'success');
-    loadStats();
-    showTab('browse');
-    await loadSkins();
+    loadStats(); showTab('browse'); await loadSkins();
   }
 
   // ── My Skins ─────────────────────────────────────────────────
@@ -1068,18 +1188,15 @@
     document.getElementById('my-skins-content').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     const data = await api('/api/skins/mine');
     const el = document.getElementById('my-skins-content');
-    if (!data.length) {
-      el.innerHTML = `<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven't submitted any skins yet.</div><br><button class="btn btn-primary" onclick="showTab('submit')" style="margin-top:8px">📤 Submit a skin</button></div>`;
-      return;
-    }
+    if (!data.length) { el.innerHTML = `<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven't submitted any skins yet.</div><br><button class="btn btn-primary" onclick="showTab('submit')" style="margin-top:8px">📤 Submit a skin</button></div>`; return; }
     el.innerHTML = `<div class="my-list">` + data.map(p => `
       <div class="my-item">
         ${p.avatarUrl ? `<img class="my-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onerror="this.style.display='none'">` : ''}
         <div class="my-info">
-          <div class="my-name">${escHtml(p.username)} ${GENDER_EMOJI[p.gender]}</div>
-          <div class="my-sub">👍 ${p.likes} &nbsp; 👎 ${p.dislikes} &nbsp; ⭐ Score: ${p.score >= 0 ? '+' : ''}${p.score}</div>
+          <div class="my-name">${escHtml(p.username)} ${GENDER_EMOJI[p.gender]}${p.featured ? ' ⭐' : ''}</div>
+          <div class="my-sub">👍 ${p.likes} &nbsp; 👎 ${p.dislikes} &nbsp; Score: ${p.score >= 0 ? '+' : ''}${p.score}</div>
         </div>
-        <button class="btn btn-danger" onclick="askDelete('${p.id}','${escHtml(p.username)}')">🗑️</button>
+        <button class="btn btn-danger btn-sm" onclick="askDelete('${p.id}','${escHtml(p.username)}')">🗑️</button>
       </div>`).join('') + `</div>`;
   }
 
@@ -1096,8 +1213,57 @@
     closeModal();
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
-    loadStats(); loadMine();
-    if (pool.length) loadSkins();
+    loadStats(); loadMine(); if (pool.length) loadSkins();
+  }
+
+  // ── Admin ────────────────────────────────────────────────────
+  async function adminLogin() {
+    const pw = document.getElementById('admin-pw').value;
+    const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
+    if (data.error) { showToast('❌ Wrong password', 'error'); return; }
+    adminAuthed = true;
+    showToast('✅ Admin access granted', 'success');
+    renderAdminPanel(await api('/api/admin/skins', { headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } }), pw);
+  }
+
+  function loadAdminPanel() {
+    if (!adminAuthed) return; // show login form, already in HTML
+  }
+
+  function renderAdminPanel(skins, pw) {
+    const el = document.getElementById('admin-content');
+    if (!skins || skins.error) { el.innerHTML = '<div class="empty">Failed to load skins.</div>'; return; }
+    el.innerHTML = `<div style="margin-bottom:12px;font-family:'Syne',sans-serif;font-weight:700;font-size:15px;">🛡️ Admin — ${skins.length} skins</div>
+      <div class="admin-grid">` + skins.map(s => `
+      <div class="admin-item ${s.featured ? 'featured-item' : ''}">
+        ${s.avatarUrl ? `<img class="admin-avatar" src="${s.avatarUrl}" onerror="this.style.display='none'">` : ''}
+        <div class="admin-info">
+          <div class="admin-name">${escHtml(s.username)} ${GENDER_EMOJI[s.gender]}${s.featured ? ' ⭐' : ''}</div>
+          <div class="admin-sub">👍${s.likes} 👎${s.dislikes}</div>
+        </div>
+        <div class="admin-actions">
+          <button class="btn btn-star btn-sm ${s.featured ? 'active' : ''}" onclick="adminToggleFeatured('${s.id}','${pw}')" title="Toggle featured">⭐</button>
+          <button class="btn btn-danger btn-sm" onclick="adminDeleteSkin('${s.id}','${escHtml(s.username)}','${pw}')">🗑️</button>
+        </div>
+      </div>`).join('') + '</div>';
+  }
+
+  async function adminToggleFeatured(id, pw) {
+    const data = await api(`/api/admin/skins/${id}/feature`, { method: 'POST', headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast(data.featured ? '⭐ Skin featured!' : '✖️ Removed from featured', 'success');
+    renderAdminPanel(await api('/api/admin/skins', { headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } }), pw);
+    loadSkins();
+  }
+
+  async function adminDeleteSkin(id, name, pw) {
+    if (!confirm(`Delete "${name}"?`)) return;
+    const data = await api(`/api/admin/skins/${id}`, { method: 'DELETE', headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Skin deleted', 'success');
+    loadStats();
+    renderAdminPanel(await api('/api/admin/skins', { headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } }), pw);
+    loadSkins();
   }
 
   // ── Toast ────────────────────────────────────────────────────
@@ -1115,6 +1281,7 @@
   }
 
   // ── Init ─────────────────────────────────────────────────────
+  initTheme();
   loadStats();
   loadSkins();
 </script>
