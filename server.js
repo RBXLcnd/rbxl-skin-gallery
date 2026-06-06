@@ -13,68 +13,72 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ─── Schema ───────────────────────────────────────────────────
+// ─── Schemas ──────────────────────────────────────────────────
 const skinSchema = new mongoose.Schema({
   id:          { type: String, required: true, unique: true },
   username:    { type: String, required: true },
   gender:      { type: String, enum: ['male','female','other'], default: 'other' },
   description: { type: String, default: '.' },
-  submittedBy: { type: String, default: null },
-  likes:       { type: [String], default: [] },
+  submittedBy: { type: String, default: null }, // IP
+  likes:       { type: [String], default: [] }, // array of IPs
   dislikes:    { type: [String], default: [] },
   createdAt:   { type: String, default: () => new Date().toISOString() }
 });
-
 const Skin = mongoose.model('Skin', skinSchema);
 
-// ─── Seed data ────────────────────────────────────────────────
+// User profile: stores favourites per IP
+const userSchema = new mongoose.Schema({
+  ip:         { type: String, required: true, unique: true },
+  favourites: { type: [String], default: [] }, // array of skin IDs
+});
+const User = mongoose.model('User', userSchema);
+
+// ─── Seed ─────────────────────────────────────────────────────
 function generateId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
 const SEED = [
-  { username: "MapMapwappy",         gender: "female", description: "Best avatar for any scenario", createdAt: "2026-05-02T21:43:12.106Z" },
-  { username: "Danidearcher",        gender: "male",   description: "Man in suit",                  createdAt: "2026-05-03T07:18:58.811Z" },
-  { username: "dimpIezxblvckcat",   gender: "female", description: "Super hot",                    createdAt: "2026-05-03T08:03:01.223Z" },
-  { username: "ibig102",             gender: "female", description: ".",                            createdAt: "2026-05-03T11:27:01.173Z" },
-  { username: "PutThePhonesDown",   gender: "female", description: ".",                            createdAt: "2026-05-03T11:32:28.794Z" },
-  { username: "WithergjkAB",        gender: "female", description: ".",                            createdAt: "2026-05-03T11:34:20.694Z" },
-  { username: "insenity32",          gender: "male",   description: ".",                            createdAt: "2026-05-03T11:36:06.791Z" },
-  { username: "Kenshin80820",        gender: "female", description: ".",                            createdAt: "2026-05-03T11:37:35.620Z" },
-  { username: "Blooswraith",        gender: "other",  description: "Furry Male",                   createdAt: "2026-05-03T11:38:16.791Z" },
-  { username: "North_cats5",        gender: "female", description: "Idk what to say",              createdAt: "2026-05-03T17:51:38.897Z" },
-  { username: "Astro45523",         gender: "female", description: "Idk",                          createdAt: "2026-05-07T00:47:27.065Z" },
-  { username: "lovevrid",            gender: "female", description: "." },
-  { username: "pretzelzwitdip",      gender: "female", description: "." },
-  { username: "derGamerboy0815",    gender: "female", description: "." },
-  { username: "FranzDB1",           gender: "female", description: "." },
-  { username: "Ben_Ten1268",         gender: "female", description: "." },
-  { username: "Bibii_EmoGirl",      gender: "female", description: "." },
-  { username: "Larigamer50007",     gender: "female", description: "." },
-  { username: "IlikeCats1a",         gender: "female", description: "." },
-  { username: "ertherthhvcvc",       gender: "female", description: "." },
-  { username: "TrickyTheGOD_mad",   gender: "female", description: "." },
-  { username: "qwa6",                gender: "female", description: "." },
-  { username: "Daresky_19",          gender: "female", description: "." },
-  { username: "wellumaga",           gender: "female", description: "." },
-  { username: "YukiKitty06",         gender: "female", description: "." },
-  { username: "buttsec",             gender: "female", description: "." },
-  { username: "kittyd0llsized",      gender: "female", description: "." },
-  { username: "MrMertCHYELLOW",    gender: "male",   description: "." },
-  { username: "limonhusik",          gender: "male",   description: "." },
-  { username: "micnald",             gender: "male",   description: "." },
-  { username: "FriendlySpiderman761", gender: "male", description: "." },
+  { username: "MapMapwappy",          gender: "female", description: "Best avatar for any scenario", createdAt: "2026-05-02T21:43:12.106Z" },
+  { username: "Danidearcher",         gender: "male",   description: "Man in suit",                  createdAt: "2026-05-03T07:18:58.811Z" },
+  { username: "dimpIezxblvckcat",    gender: "female", description: "Super hot",                    createdAt: "2026-05-03T08:03:01.223Z" },
+  { username: "ibig102",              gender: "female", description: ".",                            createdAt: "2026-05-03T11:27:01.173Z" },
+  { username: "PutThePhonesDown",    gender: "female", description: ".",                            createdAt: "2026-05-03T11:32:28.794Z" },
+  { username: "WithergjkAB",         gender: "female", description: ".",                            createdAt: "2026-05-03T11:34:20.694Z" },
+  { username: "insenity32",           gender: "male",   description: ".",                            createdAt: "2026-05-03T11:36:06.791Z" },
+  { username: "Kenshin80820",         gender: "female", description: ".",                            createdAt: "2026-05-03T11:37:35.620Z" },
+  { username: "Blooswraith",         gender: "other",  description: "Furry Male",                   createdAt: "2026-05-03T11:38:16.791Z" },
+  { username: "North_cats5",         gender: "female", description: "Idk what to say",              createdAt: "2026-05-03T17:51:38.897Z" },
+  { username: "Astro45523",          gender: "female", description: "Idk",                          createdAt: "2026-05-07T00:47:27.065Z" },
+  { username: "lovevrid",             gender: "female", description: "." },
+  { username: "pretzelzwitdip",       gender: "female", description: "." },
+  { username: "derGamerboy0815",     gender: "female", description: "." },
+  { username: "FranzDB1",            gender: "female", description: "." },
+  { username: "Ben_Ten1268",          gender: "female", description: "." },
+  { username: "Bibii_EmoGirl",       gender: "female", description: "." },
+  { username: "Larigamer50007",      gender: "female", description: "." },
+  { username: "IlikeCats1a",          gender: "female", description: "." },
+  { username: "ertherthhvcvc",        gender: "female", description: "." },
+  { username: "TrickyTheGOD_mad",    gender: "female", description: "." },
+  { username: "qwa6",                 gender: "female", description: "." },
+  { username: "Daresky_19",           gender: "female", description: "." },
+  { username: "wellumaga",            gender: "female", description: "." },
+  { username: "YukiKitty06",          gender: "female", description: "." },
+  { username: "buttsec",              gender: "female", description: "." },
+  { username: "kittyd0llsized",       gender: "female", description: "." },
+  { username: "MrMertCHYELLOW",     gender: "male",   description: "." },
+  { username: "limonhusik",           gender: "male",   description: "." },
+  { username: "micnald",              gender: "male",   description: "." },
+  { username: "FriendlySpiderman761", gender: "male",  description: "." },
 ];
 
 async function seedIfEmpty() {
   const count = await Skin.countDocuments();
   if (count === 0) {
-    console.log('Seeding database with initial skins...');
     const docs = SEED.map(s => ({ ...s, id: generateId(), likes: [], dislikes: [] }));
     await Skin.insertMany(docs);
     console.log(`Seeded ${docs.length} skins.`);
   } else {
-    // Add any missing skins by username
     const existing = await Skin.find({}, 'username').lean();
     const existingNames = new Set(existing.map(s => s.username.toLowerCase()));
     const missing = SEED.filter(s => !existingNames.has(s.username.toLowerCase()));
@@ -91,11 +95,7 @@ function fetchJSON(url, method = 'GET', body = null) {
   return new Promise((resolve) => {
     const lib = url.startsWith('https') ? https : http;
     const bodyStr = body ? JSON.stringify(body) : null;
-    const options = {
-      method,
-      headers: { 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json',
-        ...(bodyStr ? { 'Content-Length': Buffer.byteLength(bodyStr) } : {}) }
-    };
+    const options = { method, headers: { 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json', ...(bodyStr ? { 'Content-Length': Buffer.byteLength(bodyStr) } : {}) } };
     const req = lib.request(url, options, (res) => {
       let data = '';
       res.on('data', c => data += c);
@@ -108,18 +108,16 @@ function fetchJSON(url, method = 'GET', body = null) {
 }
 
 async function getRobloxUserId(username) {
-  const data = await fetchJSON('https://users.roblox.com/v1/usernames/users', 'POST',
-    { usernames: [username], excludeBannedUsers: false });
+  const data = await fetchJSON('https://users.roblox.com/v1/usernames/users', 'POST', { usernames: [username], excludeBannedUsers: false });
   return data?.data?.[0]?.id || null;
 }
 
 async function getRobloxAvatarUrl(userId) {
-  const data = await fetchJSON(
-    `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=420x420&format=Png&isCircular=false`);
+  const data = await fetchJSON(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=420x420&format=Png&isCircular=false`);
   return data?.data?.[0]?.imageUrl || null;
 }
 
-// ─── Avatar proxy (never expires) ────────────────────────────
+// ─── Avatar proxy ─────────────────────────────────────────────
 app.get('/api/avatar/:username', async (req, res) => {
   try {
     const userId = await getRobloxUserId(req.params.username);
@@ -136,11 +134,16 @@ app.get('/api/avatar/:username', async (req, res) => {
   } catch { res.status(500).send('Error'); }
 });
 
-// ─── Helpers ──────────────────────────────────────────────────
+// ─── IP helper ────────────────────────────────────────────────
 function getClientIP(req) {
+  // Render puts real IP in x-forwarded-for
   const fw = req.headers['x-forwarded-for'];
-  if (fw) return fw.split(',')[0].trim();
-  return req.socket?.remoteAddress || 'unknown';
+  if (fw) {
+    const ip = fw.split(',')[0].trim();
+    if (ip && ip !== '::1' && ip !== '127.0.0.1') return ip;
+  }
+  const ip = req.socket?.remoteAddress || 'unknown';
+  return ip;
 }
 
 function normalizeGender(raw) {
@@ -150,7 +153,7 @@ function normalizeGender(raw) {
   return 'other';
 }
 
-function publicSkin(skin, ip) {
+function publicSkin(skin, ip, favourites = []) {
   return {
     id: skin.id,
     username: skin.username,
@@ -161,11 +164,17 @@ function publicSkin(skin, ip) {
     likes: skin.likes.length,
     dislikes: skin.dislikes.length,
     score: skin.likes.length - skin.dislikes.length,
-    voted: skin.submittedBy === ip ? 'own' : skin.likes.includes(ip) ? 'like' : skin.dislikes.includes(ip) ? 'dislike' : null
+    voted: skin.submittedBy === ip ? 'own' : skin.likes.includes(ip) ? 'like' : skin.dislikes.includes(ip) ? 'dislike' : null,
+    favourited: favourites.includes(skin.id)
   };
 }
 
-// ─── API ──────────────────────────────────────────────────────
+async function getUserFavourites(ip) {
+  const user = await User.findOne({ ip }).lean();
+  return user?.favourites || [];
+}
+
+// ─── API: Stats ───────────────────────────────────────────────
 app.get('/api/skins/stats', async (req, res) => {
   const [total, female, male, other] = await Promise.all([
     Skin.countDocuments(),
@@ -176,54 +185,73 @@ app.get('/api/skins/stats', async (req, res) => {
   res.json({ total, female, male, other });
 });
 
+// ─── API: My submitted skins ──────────────────────────────────
 app.get('/api/skins/mine', async (req, res) => {
   const ip = getClientIP(req);
-  const skins = await Skin.find({ submittedBy: ip }).lean();
-  res.json(skins.map(s => publicSkin(s, ip)));
+  const [skins, favs] = await Promise.all([
+    Skin.find({ submittedBy: ip }).lean(),
+    getUserFavourites(ip)
+  ]);
+  res.json(skins.map(s => publicSkin(s, ip, favs)));
 });
 
+// ─── API: Top 10 ─────────────────────────────────────────────
 app.get('/api/skins/top', async (req, res) => {
   const ip = getClientIP(req);
   const gender = req.query.gender || 'any';
   const filter = gender !== 'any' ? { gender } : {};
-  const skins = await Skin.find(filter).lean();
+  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(ip)]);
   skins.sort((a, b) => (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
-  res.json(skins.slice(0, 10).map(s => publicSkin(s, ip)));
+  res.json(skins.slice(0, 10).map(s => publicSkin(s, ip, favs)));
 });
 
+// ─── API: Favourites list ─────────────────────────────────────
+app.get('/api/skins/favourites', async (req, res) => {
+  const ip = getClientIP(req);
+  const favs = await getUserFavourites(ip);
+  if (!favs.length) return res.json([]);
+  const skins = await Skin.find({ id: { $in: favs } }).lean();
+  res.json(skins.map(s => publicSkin(s, ip, favs)));
+});
+
+// ─── API: Search ──────────────────────────────────────────────
+app.get('/api/skins/search', async (req, res) => {
+  const ip = getClientIP(req);
+  const q = (req.query.q || '').trim();
+  if (!q) return res.json([]);
+  const skins = await Skin.find({ username: { $regex: q, $options: 'i' } }).lean();
+  const favs = await getUserFavourites(ip);
+  res.json(skins.map(s => publicSkin(s, ip, favs)));
+});
+
+// ─── API: Browse all ─────────────────────────────────────────
 app.get('/api/skins', async (req, res) => {
   const ip = getClientIP(req);
   const gender = req.query.gender || 'any';
   const sort = req.query.sort || 'newest';
   const filter = gender !== 'any' ? { gender } : {};
-  let skins = await Skin.find(filter).lean();
+  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(ip)]);
   if (sort === 'newest') skins.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   else if (sort === 'oldest') skins.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
   else if (sort === 'top') skins.sort((a, b) => (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
   else { for (let i = skins.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [skins[i], skins[j]] = [skins[j], skins[i]]; } }
-  res.json(skins.map(s => publicSkin(s, ip)));
+  res.json(skins.map(s => publicSkin(s, ip, favs)));
 });
 
+// ─── API: Submit skin ─────────────────────────────────────────
 app.post('/api/skins', async (req, res) => {
   const { username, gender: genderRaw, description } = req.body;
   if (!username?.trim()) return res.status(400).json({ error: 'Username is required' });
   if (!description?.trim()) return res.status(400).json({ error: 'Description is required' });
-  const exists = await Skin.findOne({ username: { $regex: new RegExp(`^${username.trim()}$`, 'i') } });
+  const exists = await Skin.findOne({ username: { $regex: new RegExp(`^${username.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
   if (exists) return res.status(409).json({ error: 'A skin with this username already exists' });
   const ip = getClientIP(req);
-  const skin = new Skin({
-    id: generateId(),
-    username: username.trim(),
-    gender: normalizeGender(genderRaw),
-    description: description.trim().slice(0, 500),
-    submittedBy: ip,
-    likes: [],
-    dislikes: [],
-  });
+  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: ip, likes: [], dislikes: [] });
   await skin.save();
   res.status(201).json(publicSkin(skin.toObject(), ip));
 });
 
+// ─── API: Vote ────────────────────────────────────────────────
 app.post('/api/skins/:id/vote', async (req, res) => {
   const { type } = req.body;
   if (!['like', 'dislike'].includes(type)) return res.status(400).json({ error: 'Invalid type' });
@@ -239,9 +267,27 @@ app.post('/api/skins/:id/vote', async (req, res) => {
     else { skin.dislikes.push(ip); skin.likes = skin.likes.filter(x => x !== ip); }
   }
   await skin.save();
-  res.json(publicSkin(skin.toObject(), ip));
+  const favs = await getUserFavourites(ip);
+  res.json(publicSkin(skin.toObject(), ip, favs));
 });
 
+// ─── API: Toggle favourite ────────────────────────────────────
+app.post('/api/skins/:id/favourite', async (req, res) => {
+  const ip = getClientIP(req);
+  const skin = await Skin.findOne({ id: req.params.id }).lean();
+  if (!skin) return res.status(404).json({ error: 'Skin not found' });
+  let user = await User.findOne({ ip });
+  if (!user) user = new User({ ip, favourites: [] });
+  if (user.favourites.includes(req.params.id)) {
+    user.favourites = user.favourites.filter(x => x !== req.params.id);
+  } else {
+    user.favourites.push(req.params.id);
+  }
+  await user.save();
+  res.json({ favourited: user.favourites.includes(req.params.id) });
+});
+
+// ─── API: Delete skin ─────────────────────────────────────────
 app.delete('/api/skins/:id', async (req, res) => {
   const ip = getClientIP(req);
   const result = await Skin.deleteOne({ id: req.params.id, submittedBy: ip });
@@ -255,14 +301,10 @@ app.get('*', (req, res) => {
 
 // ─── Start ────────────────────────────────────────────────────
 async function start() {
-  if (!MONGO_URI) {
-    console.error('❌ MONGO_URI environment variable not set!');
-    process.exit(1);
-  }
+  if (!MONGO_URI) { console.error('❌ MONGO_URI not set!'); process.exit(1); }
   await mongoose.connect(MONGO_URI);
   console.log('✅ Connected to MongoDB');
   await seedIfEmpty();
   app.listen(PORT, () => console.log(`🚀 RBXL Skin Gallery on port ${PORT}`));
 }
-
 start().catch(err => { console.error(err); process.exit(1); });
