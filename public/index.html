@@ -8,7 +8,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,400&display=swap" rel="stylesheet">
-  <meta name="google-site-verification" content="WlFZxtk4mMJc-YCXpLzYr8uIXRU_h7eKKsMsOz5IQzo" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -522,43 +521,25 @@
     .modal-btns { display: flex; gap: 8px; justify-content: center; }
 
     /* ── Ads ── */
-    .ad-bar {
+    .ad-top {
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: center;
       align-items: center;
-      padding: 6px 0;
-      min-height: 102px;
       overflow: hidden;
+      height: 102px;
     }
-    .ad-bar-bottom {
+    @media (max-width: 740px) {
+      .ad-top { display: none; }
+    }
+    .ad-native {
       background: var(--surface);
       border-top: 1px solid var(--border);
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      padding: 6px 0;
-      min-height: 102px;
-      overflow: hidden;
+      padding: 12px 16px;
       margin-top: 1.5rem;
-    }
-    /* On mobile, scale down the 728px banner to fit */
-    @media (max-width: 740px) {
-      .ad-bar, .ad-bar-bottom {
-        transform-origin: top center;
-      }
-      .ad-scaler {
-        transform-origin: top left;
-        transform: scale(0.45);
-        width: 728px;
-        height: 90px;
-        margin: 0 auto;
-      }
-      .ad-bar, .ad-bar-bottom {
-        min-height: 48px;
-        overflow: hidden;
-      }
+      color: var(--text);
+      font-size: inherit;
     }
 
     /* ── Responsive ── */
@@ -583,20 +564,18 @@
   </div>
 </header>
 
-<!-- Ad Top -->
-<div class="ad-bar">
-  <div class="ad-scaler">
-    <script>
-      atOptions = {
-        'key' : '6e4c5600594cd520f3c1d7874ae3210b',
-        'format' : 'iframe',
-        'height' : 90,
-        'width' : 728,
-        'params' : {}
-      };
-    </script>
-    <script src="https://mistletoeframesethel.com/6e4c5600594cd520f3c1d7874ae3210b/invoke.js"></script>
-  </div>
+<!-- Ad Top: 728x90 desktop only -->
+<div class="ad-top">
+  <script>
+    atOptions = {
+      'key' : '6e4c5600594cd520f3c1d7874ae3210b',
+      'format' : 'iframe',
+      'height' : 90,
+      'width' : 728,
+      'params' : {}
+    };
+  </script>
+  <script src="https://mistletoeframesethel.com/6e4c5600594cd520f3c1d7874ae3210b/invoke.js"></script>
 </div>
 
 <div class="container">
@@ -693,20 +672,10 @@
   </div>
 </div>
 
-<!-- Ad Bottom -->
-<div class="ad-bar-bottom">
-  <div class="ad-scaler">
-    <script>
-      atOptions = {
-        'key' : '6e4c5600594cd520f3c1d7874ae3210b',
-        'format' : 'iframe',
-        'height' : 90,
-        'width' : 728,
-        'params' : {}
-      };
-    </script>
-    <script src="https://mistletoeframesethel.com/6e4c5600594cd520f3c1d7874ae3210b/invoke.js"></script>
-  </div>
+<!-- Ad Native: all screens -->
+<div class="ad-native">
+  <script async="async" data-cfasync="false" src="https://mistletoeframesethel.com/2d0688963f644e18591ecd84675830e2/invoke.js"></script>
+  <div id="container-2d0688963f644e18591ecd84675830e2"></div>
 </div>
 
 <!-- Toast -->
