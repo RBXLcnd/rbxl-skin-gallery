@@ -23,7 +23,8 @@ const skinSchema = new mongoose.Schema({
   submittedBy: { type: String, default: null }, // session ID
   likes:       { type: [String], default: [] },  // session IDs
   dislikes:    { type: [String], default: [] },
-  createdAt:   { type: String, default: () => new Date().toISOString() }
+  createdAt:   { type: String, default: () => new Date().toISOString() },
+  featured:    { type: Boolean, default: false }
 });
 const Skin = mongoose.model('Skin', skinSchema);
 
@@ -164,7 +165,8 @@ function publicSkin(skin, sid, favourites = []) {
     dislikes: skin.dislikes.length,
     score: skin.likes.length - skin.dislikes.length,
     voted: skin.submittedBy === sid ? 'own' : skin.likes.includes(sid) ? 'like' : skin.dislikes.includes(sid) ? 'dislike' : null,
-    favourited: favourites.includes(skin.id)
+    favourited: favourites.includes(skin.id),
+    featured: skin.featured || false
   };
 }
 
@@ -237,9 +239,9 @@ app.get('/api/skins', async (req, res) => {
   const sort = req.query.sort || 'newest';
   const filter = gender !== 'any' ? { gender } : {};
   const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(sid)]);
-  if (sort === 'newest') skins.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  else if (sort === 'oldest') skins.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-  else if (sort === 'top') skins.sort((a, b) => (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
+  if (sort === 'newest') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(b.createdAt) - new Date(a.createdAt));
+  else if (sort === 'oldest') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(a.createdAt) - new Date(b.createdAt));
+  else if (sort === 'top') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
   else { for (let i = skins.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [skins[i], skins[j]] = [skins[j], skins[i]]; } }
   res.json(skins.map(s => publicSkin(s, sid, favs)));
 });
@@ -295,6 +297,46 @@ app.delete('/api/skins/:id', async (req, res) => {
   const sid = getSession(req, res);
   const result = await Skin.deleteOne({ id: req.params.id, submittedBy: sid });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Skin not found or not yours' });
+  res.json({ success: true });
+});
+
+// ─── Admin middleware ────────────────────────────────────────
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
+
+function adminAuth(req, res, next) {
+  const pw = req.headers['x-admin-pw'];
+  if (pw !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Unauthorized' });
+  next();
+}
+
+// ─── Admin: Login ────────────────────────────────────────────
+app.post('/api/admin/login', (req, res) => {
+  const { password } = req.body;
+  if (password !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Wrong password' });
+  res.json({ success: true });
+});
+
+// ─── Admin: Get all skins ────────────────────────────────────
+app.get('/api/admin/skins', adminAuth, async (req, res) => {
+  const sid = getSession(req, res);
+  const skins = await Skin.find().lean();
+  skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(b.createdAt) - new Date(a.createdAt));
+  res.json(skins.map(s => publicSkin(s, sid, [])));
+});
+
+// ─── Admin: Toggle featured ──────────────────────────────────
+app.post('/api/admin/skins/:id/feature', adminAuth, async (req, res) => {
+  const skin = await Skin.findOne({ id: req.params.id });
+  if (!skin) return res.status(404).json({ error: 'Skin not found' });
+  skin.featured = !skin.featured;
+  await skin.save();
+  res.json({ featured: skin.featured });
+});
+
+// ─── Admin: Delete any skin ──────────────────────────────────
+app.delete('/api/admin/skins/:id', adminAuth, async (req, res) => {
+  const result = await Skin.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Skin not found' });
   res.json({ success: true });
 });
 
