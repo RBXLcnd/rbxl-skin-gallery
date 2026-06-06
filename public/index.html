@@ -18,6 +18,13 @@
   <meta name="twitter:title" content="RBXL Skin Gallery — Roblox Skins">
   <meta name="twitter:description" content="Browse and share Roblox user skins. Find the best skins submitted by the community.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+  <script>
+    // Apply theme immediately to avoid flash of wrong theme
+    (function() {
+      var t = localStorage.getItem('rbxl_theme') || 'dark';
+      if (t === 'light') document.documentElement.classList.add('light');
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,400&display=swap" rel="stylesheet">
@@ -46,7 +53,28 @@
       --radius-lg: 14px;
     }
 
-    html { background: var(--bg); }
+    /* ── Light mode ── */
+    html.light {
+      --bg: #f0f0fa;
+      --surface: #ffffff;
+      --surface2: #e8e8f5;
+      --surface3: #dcdcee;
+      --border: rgba(0,0,0,0.09);
+      --border2: rgba(0,0,0,0.16);
+      --text: #0e0e22;
+      --muted: rgba(14,14,34,0.55);
+      --hint: rgba(14,14,34,0.28);
+      --like: #22a855;
+      --dislike: #cc2a2d;
+      --accent-dim: rgba(88,101,242,0.12);
+    }
+    html.light .filter-select,
+    html.light .form-select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23444' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+    }
+    *, *::before, *::after { transition: background-color 0.2s, border-color 0.2s, color 0.15s; }
+
+    html, body { background: var(--bg); transition: background 0.2s, color 0.2s; }
 
     body {
       font-family: 'DM Sans', sans-serif;
