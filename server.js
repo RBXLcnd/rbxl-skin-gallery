@@ -24,7 +24,8 @@ const skinSchema = new mongoose.Schema({
   likes:       { type: [String], default: [] },  // session IDs
   dislikes:    { type: [String], default: [] },
   createdAt:   { type: String, default: () => new Date().toISOString() },
-  featured:    { type: Boolean, default: false }
+  featured:    { type: Boolean, default: false },
+  copies:      { type: Number, default: 0 }
 });
 const Skin = mongoose.model('Skin', skinSchema);
 
@@ -166,7 +167,8 @@ function publicSkin(skin, sid, favourites = []) {
     score: skin.likes.length - skin.dislikes.length,
     voted: skin.submittedBy === sid ? 'own' : skin.likes.includes(sid) ? 'like' : skin.dislikes.includes(sid) ? 'dislike' : null,
     favourited: favourites.includes(skin.id),
-    featured: skin.featured || false
+    featured: skin.featured || false,
+    copies: skin.copies || 0
   };
 }
 
@@ -300,6 +302,28 @@ app.delete('/api/skins/:id', async (req, res) => {
   res.json({ success: true });
 });
 
+// ─── Track copy ──────────────────────────────────────────────
+app.post('/api/skins/:id/copy', async (req, res) => {
+  await Skin.updateOne({ id: req.params.id }, { $inc: { copies: 1 } });
+  res.json({ success: true });
+});
+
+// ─── Share link ───────────────────────────────────────────────
+// GET /skin/:username → redirect to homepage with ?skin=username
+// handled client-side; server just serves index.html for all routes
+
+// ─── Edit description ─────────────────────────────────────────
+app.patch('/api/skins/:id', async (req, res) => {
+  const sid = getSession(req, res);
+  const { description } = req.body;
+  if (!description?.trim()) return res.status(400).json({ error: 'Description required' });
+  const skin = await Skin.findOne({ id: req.params.id, submittedBy: sid });
+  if (!skin) return res.status(404).json({ error: 'Skin not found or not yours' });
+  skin.description = description.trim().slice(0, 500);
+  await skin.save();
+  res.json({ success: true, description: skin.description });
+});
+
 // ─── Admin middleware ────────────────────────────────────────
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
 
@@ -314,6 +338,35 @@ app.post('/api/admin/login', (req, res) => {
   const { password } = req.body;
   if (password !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Wrong password' });
   res.json({ success: true });
+});
+
+// ─── Admin: Stats ────────────────────────────────────────────
+app.get('/api/admin/stats', adminAuth, async (req, res) => {
+  const [total, female, male, other, featured] = await Promise.all([
+    Skin.countDocuments(),
+    Skin.countDocuments({ gender: 'female' }),
+    Skin.countDocuments({ gender: 'male' }),
+    Skin.countDocuments({ gender: 'other' }),
+    Skin.countDocuments({ featured: true }),
+  ]);
+  // total votes
+  const all = await Skin.find({}, 'likes dislikes copies createdAt').lean();
+  const totalLikes = all.reduce((s, x) => s + x.likes.length, 0);
+  const totalDislikes = all.reduce((s, x) => s + x.dislikes.length, 0);
+  const totalCopies = all.reduce((s, x) => s + (x.copies || 0), 0);
+  // skins per day (last 7 days)
+  const now = Date.now();
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now - i * 86400000);
+    const label = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
+    const count = all.filter(s => {
+      const sd = new Date(s.createdAt);
+      return sd.toDateString() === d.toDateString();
+    }).length;
+    days.push({ label, count });
+  }
+  res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, days });
 });
 
 // ─── Admin: Get all skins ────────────────────────────────────
