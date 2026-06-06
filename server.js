@@ -4,12 +4,13 @@ const path = require('path');
 const https = require('https');
 const http = require('http');
 const mongoose = require('mongoose');
+const { v4: uuidv4 } = require('uuid');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -19,19 +20,28 @@ const skinSchema = new mongoose.Schema({
   username:    { type: String, required: true },
   gender:      { type: String, enum: ['male','female','other'], default: 'other' },
   description: { type: String, default: '.' },
-  submittedBy: { type: String, default: null }, // IP
-  likes:       { type: [String], default: [] }, // array of IPs
+  submittedBy: { type: String, default: null }, // session ID
+  likes:       { type: [String], default: [] },  // session IDs
   dislikes:    { type: [String], default: [] },
   createdAt:   { type: String, default: () => new Date().toISOString() }
 });
 const Skin = mongoose.model('Skin', skinSchema);
 
-// User profile: stores favourites per IP
 const userSchema = new mongoose.Schema({
-  ip:         { type: String, required: true, unique: true },
-  favourites: { type: [String], default: [] }, // array of skin IDs
+  sessionId:  { type: String, required: true, unique: true },
+  favourites: { type: [String], default: [] },
 });
 const User = mongoose.model('User', userSchema);
+
+// ─── Session middleware ────────────────────────────────────────
+// Gives every browser a unique session ID via cookie
+function getSession(req, res) {
+  let sid = req.headers['x-session-id']; // sent by frontend
+  if (!sid || sid === 'undefined' || sid === 'null') {
+    sid = uuidv4();
+  }
+  return sid;
+}
 
 // ─── Seed ─────────────────────────────────────────────────────
 function generateId() {
@@ -134,18 +144,7 @@ app.get('/api/avatar/:username', async (req, res) => {
   } catch { res.status(500).send('Error'); }
 });
 
-// ─── IP helper ────────────────────────────────────────────────
-function getClientIP(req) {
-  // Render puts real IP in x-forwarded-for
-  const fw = req.headers['x-forwarded-for'];
-  if (fw) {
-    const ip = fw.split(',')[0].trim();
-    if (ip && ip !== '::1' && ip !== '127.0.0.1') return ip;
-  }
-  const ip = req.socket?.remoteAddress || 'unknown';
-  return ip;
-}
-
+// ─── Helpers ──────────────────────────────────────────────────
 function normalizeGender(raw) {
   const g = (raw || '').toLowerCase().trim();
   if (g.includes('female') || g === 'f' || g.includes('girl') || g.includes('woman')) return 'female';
@@ -153,7 +152,7 @@ function normalizeGender(raw) {
   return 'other';
 }
 
-function publicSkin(skin, ip, favourites = []) {
+function publicSkin(skin, sid, favourites = []) {
   return {
     id: skin.id,
     username: skin.username,
@@ -164,15 +163,22 @@ function publicSkin(skin, ip, favourites = []) {
     likes: skin.likes.length,
     dislikes: skin.dislikes.length,
     score: skin.likes.length - skin.dislikes.length,
-    voted: skin.submittedBy === ip ? 'own' : skin.likes.includes(ip) ? 'like' : skin.dislikes.includes(ip) ? 'dislike' : null,
+    voted: skin.submittedBy === sid ? 'own' : skin.likes.includes(sid) ? 'like' : skin.dislikes.includes(sid) ? 'dislike' : null,
     favourited: favourites.includes(skin.id)
   };
 }
 
-async function getUserFavourites(ip) {
-  const user = await User.findOne({ ip }).lean();
+async function getUserFavourites(sid) {
+  const user = await User.findOne({ sessionId: sid }).lean();
   return user?.favourites || [];
 }
+
+// ─── API: new session ─────────────────────────────────────────
+// Frontend calls this on first load to get a session ID
+app.post('/api/session', (req, res) => {
+  const sid = uuidv4();
+  res.json({ sessionId: sid });
+});
 
 // ─── API: Stats ───────────────────────────────────────────────
 app.get('/api/skins/stats', async (req, res) => {
@@ -187,68 +193,68 @@ app.get('/api/skins/stats', async (req, res) => {
 
 // ─── API: My submitted skins ──────────────────────────────────
 app.get('/api/skins/mine', async (req, res) => {
-  const ip = getClientIP(req);
+  const sid = getSession(req, res);
   const [skins, favs] = await Promise.all([
-    Skin.find({ submittedBy: ip }).lean(),
-    getUserFavourites(ip)
+    Skin.find({ submittedBy: sid }).lean(),
+    getUserFavourites(sid)
   ]);
-  res.json(skins.map(s => publicSkin(s, ip, favs)));
+  res.json(skins.map(s => publicSkin(s, sid, favs)));
 });
 
 // ─── API: Top 10 ─────────────────────────────────────────────
 app.get('/api/skins/top', async (req, res) => {
-  const ip = getClientIP(req);
+  const sid = getSession(req, res);
   const gender = req.query.gender || 'any';
   const filter = gender !== 'any' ? { gender } : {};
-  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(ip)]);
+  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(sid)]);
   skins.sort((a, b) => (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
-  res.json(skins.slice(0, 10).map(s => publicSkin(s, ip, favs)));
+  res.json(skins.slice(0, 10).map(s => publicSkin(s, sid, favs)));
 });
 
-// ─── API: Favourites list ─────────────────────────────────────
+// ─── API: Favourites ─────────────────────────────────────────
 app.get('/api/skins/favourites', async (req, res) => {
-  const ip = getClientIP(req);
-  const favs = await getUserFavourites(ip);
+  const sid = getSession(req, res);
+  const favs = await getUserFavourites(sid);
   if (!favs.length) return res.json([]);
   const skins = await Skin.find({ id: { $in: favs } }).lean();
-  res.json(skins.map(s => publicSkin(s, ip, favs)));
+  res.json(skins.map(s => publicSkin(s, sid, favs)));
 });
 
-// ─── API: Search ──────────────────────────────────────────────
+// ─── API: Search ─────────────────────────────────────────────
 app.get('/api/skins/search', async (req, res) => {
-  const ip = getClientIP(req);
+  const sid = getSession(req, res);
   const q = (req.query.q || '').trim();
   if (!q) return res.json([]);
   const skins = await Skin.find({ username: { $regex: q, $options: 'i' } }).lean();
-  const favs = await getUserFavourites(ip);
-  res.json(skins.map(s => publicSkin(s, ip, favs)));
+  const favs = await getUserFavourites(sid);
+  res.json(skins.map(s => publicSkin(s, sid, favs)));
 });
 
-// ─── API: Browse all ─────────────────────────────────────────
+// ─── API: Browse ─────────────────────────────────────────────
 app.get('/api/skins', async (req, res) => {
-  const ip = getClientIP(req);
+  const sid = getSession(req, res);
   const gender = req.query.gender || 'any';
   const sort = req.query.sort || 'newest';
   const filter = gender !== 'any' ? { gender } : {};
-  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(ip)]);
+  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(sid)]);
   if (sort === 'newest') skins.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   else if (sort === 'oldest') skins.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
   else if (sort === 'top') skins.sort((a, b) => (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
   else { for (let i = skins.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [skins[i], skins[j]] = [skins[j], skins[i]]; } }
-  res.json(skins.map(s => publicSkin(s, ip, favs)));
+  res.json(skins.map(s => publicSkin(s, sid, favs)));
 });
 
-// ─── API: Submit skin ─────────────────────────────────────────
+// ─── API: Submit ─────────────────────────────────────────────
 app.post('/api/skins', async (req, res) => {
   const { username, gender: genderRaw, description } = req.body;
   if (!username?.trim()) return res.status(400).json({ error: 'Username is required' });
   if (!description?.trim()) return res.status(400).json({ error: 'Description is required' });
   const exists = await Skin.findOne({ username: { $regex: new RegExp(`^${username.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
   if (exists) return res.status(409).json({ error: 'A skin with this username already exists' });
-  const ip = getClientIP(req);
-  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: ip, likes: [], dislikes: [] });
+  const sid = getSession(req, res);
+  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: sid, likes: [], dislikes: [] });
   await skin.save();
-  res.status(201).json(publicSkin(skin.toObject(), ip));
+  res.status(201).json(publicSkin(skin.toObject(), sid));
 });
 
 // ─── API: Vote ────────────────────────────────────────────────
@@ -257,40 +263,37 @@ app.post('/api/skins/:id/vote', async (req, res) => {
   if (!['like', 'dislike'].includes(type)) return res.status(400).json({ error: 'Invalid type' });
   const skin = await Skin.findOne({ id: req.params.id });
   if (!skin) return res.status(404).json({ error: 'Skin not found' });
-  const ip = getClientIP(req);
-  if (skin.submittedBy === ip) return res.status(403).json({ error: "You can't vote on your own skin" });
+  const sid = getSession(req, res);
+  if (skin.submittedBy === sid) return res.status(403).json({ error: "You can't vote on your own skin" });
   if (type === 'like') {
-    if (skin.likes.includes(ip)) skin.likes = skin.likes.filter(x => x !== ip);
-    else { skin.likes.push(ip); skin.dislikes = skin.dislikes.filter(x => x !== ip); }
+    if (skin.likes.includes(sid)) skin.likes = skin.likes.filter(x => x !== sid);
+    else { skin.likes.push(sid); skin.dislikes = skin.dislikes.filter(x => x !== sid); }
   } else {
-    if (skin.dislikes.includes(ip)) skin.dislikes = skin.dislikes.filter(x => x !== ip);
-    else { skin.dislikes.push(ip); skin.likes = skin.likes.filter(x => x !== ip); }
+    if (skin.dislikes.includes(sid)) skin.dislikes = skin.dislikes.filter(x => x !== sid);
+    else { skin.dislikes.push(sid); skin.likes = skin.likes.filter(x => x !== sid); }
   }
   await skin.save();
-  const favs = await getUserFavourites(ip);
-  res.json(publicSkin(skin.toObject(), ip, favs));
+  const favs = await getUserFavourites(sid);
+  res.json(publicSkin(skin.toObject(), sid, favs));
 });
 
 // ─── API: Toggle favourite ────────────────────────────────────
 app.post('/api/skins/:id/favourite', async (req, res) => {
-  const ip = getClientIP(req);
+  const sid = getSession(req, res);
   const skin = await Skin.findOne({ id: req.params.id }).lean();
   if (!skin) return res.status(404).json({ error: 'Skin not found' });
-  let user = await User.findOne({ ip });
-  if (!user) user = new User({ ip, favourites: [] });
-  if (user.favourites.includes(req.params.id)) {
-    user.favourites = user.favourites.filter(x => x !== req.params.id);
-  } else {
-    user.favourites.push(req.params.id);
-  }
+  let user = await User.findOne({ sessionId: sid });
+  if (!user) user = new User({ sessionId: sid, favourites: [] });
+  if (user.favourites.includes(req.params.id)) user.favourites = user.favourites.filter(x => x !== req.params.id);
+  else user.favourites.push(req.params.id);
   await user.save();
   res.json({ favourited: user.favourites.includes(req.params.id) });
 });
 
-// ─── API: Delete skin ─────────────────────────────────────────
+// ─── API: Delete ─────────────────────────────────────────────
 app.delete('/api/skins/:id', async (req, res) => {
-  const ip = getClientIP(req);
-  const result = await Skin.deleteOne({ id: req.params.id, submittedBy: ip });
+  const sid = getSession(req, res);
+  const result = await Skin.deleteOne({ id: req.params.id, submittedBy: sid });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Skin not found or not yours' });
   res.json({ success: true });
 });
