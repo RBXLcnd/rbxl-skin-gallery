@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://rbxl-skin-gallery.onrender.com/sitemap.xml
