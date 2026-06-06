@@ -870,6 +870,32 @@
   </div>
 </div>
 
+<!-- Edit Description Modal -->
+<div class="modal-overlay" id="edit-overlay">
+  <div class="modal">
+    <h3>✏️ Edit Description</h3>
+    <p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Update your skin description</p>
+    <textarea class="form-input" id="edit-desc-input" rows="3" maxlength="500" style="margin-bottom:12px"></textarea>
+    <div class="modal-btns">
+      <button class="btn btn-primary" onclick="confirmEdit()">Save</button>
+      <button class="btn btn-ghost" onclick="closeEditModal()">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Share Modal -->
+<div class="modal-overlay" id="share-overlay">
+  <div class="modal">
+    <h3>🔗 Share Skin</h3>
+    <p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Copy this link to share directly</p>
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;word-break:break-all;margin-bottom:12px;font-family:monospace" id="share-url-display"></div>
+    <div class="modal-btns">
+      <button class="btn btn-primary" onclick="copyShareLink()">📋 Copy Link</button>
+      <button class="btn btn-ghost" onclick="closeShareModal()">Close</button>
+    </div>
+  </div>
+</div>
+
 <!-- Lightbox -->
 <div class="lightbox" id="lightbox" onclick="closeLightbox()">
   <button class="lightbox-close" onclick="closeLightbox()">✕</button>
@@ -1037,7 +1063,9 @@
               : `<button class="btn btn-like${likedClass}" onclick="vote('${p.id}','like','${context}')">👍 ${p.voted === 'like' ? 'Liked' : 'Like'}</button>
                  <button class="btn btn-dislike${dislikedClass}" onclick="vote('${p.id}','dislike','${context}')">👎 ${p.voted === 'dislike' ? 'Disliked' : 'Dislike'}</button>`}
             <button class="btn btn-fav${favClass}" onclick="toggleFav('${p.id}','${context}')" title="Favourite">⭐</button>
-            <button class="btn btn-ghost" onclick="copyUsername('${escHtml(p.username)}')">📋 Copy</button>
+            <button class="btn btn-ghost" onclick="copyAndTrack('${p.id}','${escHtml(p.username)}')" title="${p.copies ? p.copies + ' copies' : 'Copy username'}">📋 ${p.copies > 0 ? p.copies : ''} Copy</button>
+            <button class="btn btn-ghost" onclick="openShare('${p.id}','${escHtml(p.username)}')" title="Share">🔗</button>
+            ${context === 'mine' ? `<button class="btn btn-ghost btn-sm" onclick="openEdit('${p.id}','${p.description === '.' ? '' : escHtml(p.description)}')" title="Edit description">✏️</button>` : ''}
           </div>
         </div>
       </div>`;
@@ -1085,10 +1113,54 @@
   }
 
   // ── Copy ─────────────────────────────────────────────────────
-  function copyUsername(username) {
+  function copyAndTrack(id, username) {
     navigator.clipboard.writeText(username)
       .then(() => showToast(`📋 "${username}" copied!`, 'success'))
       .catch(() => showToast(`Username: ${username}`, ''));
+    // Track server-side
+    api(`/api/skins/${id}/copy`, { method: 'POST' }).then(() => {
+      // Update pool copy count
+      const idx = pool.findIndex(p => p.id === id);
+      if (idx >= 0) { pool[idx].copies = (pool[idx].copies || 0) + 1; renderCurrent(); }
+      const si = searchPool.findIndex(p => p.id === id);
+      if (si >= 0) { searchPool[si].copies = (searchPool[si].copies || 0) + 1; }
+    });
+  }
+
+  // ── Share ─────────────────────────────────────────────────────
+  let shareId = null;
+  function openShare(id, username) {
+    shareId = id;
+    const url = `${location.origin}/?skin=${encodeURIComponent(username)}`;
+    document.getElementById('share-url-display').textContent = url;
+    document.getElementById('share-overlay').classList.add('open');
+  }
+  function copyShareLink() {
+    const url = document.getElementById('share-url-display').textContent;
+    navigator.clipboard.writeText(url).then(() => showToast('🔗 Link copied!', 'success'));
+  }
+  function closeShareModal() { document.getElementById('share-overlay').classList.remove('open'); }
+
+  // ── Edit description ─────────────────────────────────────────
+  let editId = null;
+  function openEdit(id, currentDesc) {
+    editId = id;
+    document.getElementById('edit-desc-input').value = currentDesc;
+    document.getElementById('edit-overlay').classList.add('open');
+  }
+  function closeEditModal() { document.getElementById('edit-overlay').classList.remove('open'); editId = null; }
+  async function confirmEdit() {
+    if (!editId) return;
+    const desc = document.getElementById('edit-desc-input').value.trim();
+    if (!desc) { showToast('❌ Description cannot be empty', 'error'); return; }
+    const data = await api(`/api/skins/${editId}`, { method: 'PATCH', body: JSON.stringify({ description: desc }) });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Description updated!', 'success');
+    closeEditModal();
+    loadMine();
+    // Update in pool too
+    const idx = pool.findIndex(p => p.id === editId);
+    if (idx >= 0) { pool[idx].description = desc; renderCurrent(); }
   }
 
   // ── Search ───────────────────────────────────────────────────
@@ -1217,15 +1289,7 @@
     const data = await api('/api/skins/mine');
     const el = document.getElementById('my-skins-content');
     if (!data.length) { el.innerHTML = `<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven't submitted any skins yet.</div><br><button class="btn btn-primary" onclick="showTab('submit')" style="margin-top:8px">📤 Submit a skin</button></div>`; return; }
-    el.innerHTML = `<div class="my-list">` + data.map(p => `
-      <div class="my-item">
-        ${p.avatarUrl ? `<img class="my-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onerror="this.style.display='none'">` : ''}
-        <div class="my-info">
-          <div class="my-name">${escHtml(p.username)} ${GENDER_EMOJI[p.gender]}${p.featured ? ' ⭐' : ''}</div>
-          <div class="my-sub">👍 ${p.likes} &nbsp; 👎 ${p.dislikes} &nbsp; Score: ${p.score >= 0 ? '+' : ''}${p.score}</div>
-        </div>
-        <button class="btn btn-danger btn-sm" onclick="askDelete('${p.id}','${escHtml(p.username)}')">🗑️</button>
-      </div>`).join('') + `</div>`;
+    el.innerHTML = data.map(p => buildSkinCard(p, 'mine')).join('');
   }
 
   // ── Delete ───────────────────────────────────────────────────
@@ -1250,48 +1314,88 @@
     const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
     if (data.error) { showToast('❌ Wrong password', 'error'); return; }
     adminAuthed = true;
+    adminPw = pw;
     showToast('✅ Admin access granted', 'success');
-    renderAdminPanel(await api('/api/admin/skins', { headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } }), pw);
+    await refreshAdmin();
+  }
+
+  let adminPw = null;
+
+  async function refreshAdmin() {
+    const [skins, stats] = await Promise.all([
+      api('/api/admin/skins', { headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } }),
+      api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } })
+    ]);
+    renderAdminPanel(skins, stats);
   }
 
   function loadAdminPanel() {
     if (!adminAuthed) return; // show login form, already in HTML
   }
 
-  function renderAdminPanel(skins, pw) {
+  function renderAdminPanel(skins, stats) {
     const el = document.getElementById('admin-content');
-    if (!skins || skins.error) { el.innerHTML = '<div class="empty">Failed to load skins.</div>'; return; }
-    el.innerHTML = `<div style="margin-bottom:12px;font-family:'Syne',sans-serif;font-weight:700;font-size:15px;">🛡️ Admin — ${skins.length} skins</div>
+    if (!skins || skins.error) { el.innerHTML = '<div class="empty">Failed to load.</div>'; return; }
+    const statsHtml = stats ? `
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">
+        ${[
+          ['🎮', 'Total Skins', stats.total],
+          ['⭐', 'Featured', stats.featured],
+          ['👍', 'Total Likes', stats.totalLikes],
+          ['👎', 'Total Dislikes', stats.totalDislikes],
+          ['📋', 'Total Copies', stats.totalCopies],
+          ['♀️', 'Female', stats.female],
+          ['♂️', 'Male', stats.male],
+          ['🌈', 'Other', stats.other],
+        ].map(([icon, label, val]) => `
+          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px 8px;text-align:center">
+            <div style="font-size:18px">${icon}</div>
+            <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:16px">${val}</div>
+            <div style="font-size:10px;color:var(--muted)">${label}</div>
+          </div>`).join('')}
+      </div>
+      <div style="margin-bottom:16px">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Skins submitted — last 7 days</div>
+        <div style="display:flex;align-items:flex-end;gap:4px;height:50px">
+          ${stats.days.map(d => {
+            const max = Math.max(...stats.days.map(x => x.count), 1);
+            const h = Math.max(4, Math.round((d.count / max) * 46));
+            return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px">
+              <div style="font-size:9px;color:var(--muted)">${d.count || ''}</div>
+              <div style="height:${h}px;width:100%;background:var(--accent);border-radius:3px 3px 0 0;opacity:0.7"></div>
+              <div style="font-size:9px;color:var(--muted);white-space:nowrap">${d.label}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>` : '';
+    el.innerHTML = statsHtml + `<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:var(--muted)">ALL SKINS</div>
       <div class="admin-grid">` + skins.map(s => `
       <div class="admin-item ${s.featured ? 'featured-item' : ''}">
         ${s.avatarUrl ? `<img class="admin-avatar" src="${s.avatarUrl}" onerror="this.style.display='none'">` : ''}
         <div class="admin-info">
           <div class="admin-name">${escHtml(s.username)} ${GENDER_EMOJI[s.gender]}${s.featured ? ' ⭐' : ''}</div>
-          <div class="admin-sub">👍${s.likes} 👎${s.dislikes}</div>
+          <div class="admin-sub">👍${s.likes} 👎${s.dislikes} 📋${s.copies || 0}</div>
         </div>
         <div class="admin-actions">
-          <button class="btn btn-star btn-sm ${s.featured ? 'active' : ''}" onclick="adminToggleFeatured('${s.id}','${pw}')" title="Toggle featured">⭐</button>
-          <button class="btn btn-danger btn-sm" onclick="adminDeleteSkin('${s.id}','${escHtml(s.username)}','${pw}')">🗑️</button>
+          <button class="btn btn-star btn-sm ${s.featured ? 'active' : ''}" onclick="adminToggleFeatured('${s.id}')" title="Toggle featured">⭐</button>
+          <button class="btn btn-danger btn-sm" onclick="adminDeleteSkin('${s.id}','${escHtml(s.username)}')">🗑️</button>
         </div>
       </div>`).join('') + '</div>';
   }
 
-  async function adminToggleFeatured(id, pw) {
-    const data = await api(`/api/admin/skins/${id}/feature`, { method: 'POST', headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } });
+  async function adminToggleFeatured(id) {
+    const data = await api(`/api/admin/skins/${id}/feature`, { method: 'POST', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast(data.featured ? '⭐ Skin featured!' : '✖️ Removed from featured', 'success');
-    renderAdminPanel(await api('/api/admin/skins', { headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } }), pw);
-    loadSkins();
+    await refreshAdmin(); loadSkins();
   }
 
-  async function adminDeleteSkin(id, name, pw) {
+  async function adminDeleteSkin(id, name) {
     if (!confirm(`Delete "${name}"?`)) return;
-    const data = await api(`/api/admin/skins/${id}`, { method: 'DELETE', headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } });
+    const data = await api(`/api/admin/skins/${id}`, { method: 'DELETE', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
-    loadStats();
-    renderAdminPanel(await api('/api/admin/skins', { headers: { 'x-admin-pw': pw, 'x-session-id': SESSION_ID } }), pw);
-    loadSkins();
+    loadStats(); await refreshAdmin(); loadSkins();
   }
 
   // ── Toast ────────────────────────────────────────────────────
@@ -1311,7 +1415,17 @@
   // ── Init ─────────────────────────────────────────────────────
   initTheme();
   loadStats();
-  loadSkins();
+  // Handle shared skin link (?skin=username)
+  const urlParams = new URLSearchParams(location.search);
+  const sharedSkin = urlParams.get('skin');
+  if (sharedSkin) {
+    loadSkins().then(() => {
+      const idx = pool.findIndex(p => p.username.toLowerCase() === sharedSkin.toLowerCase());
+      if (idx >= 0) { currentIndex = idx; renderCurrent(); }
+    });
+  } else {
+    loadSkins();
+  }
 </script>
 </body>
 </html>
