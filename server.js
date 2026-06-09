@@ -32,7 +32,7 @@ const Skin = mongoose.model('Skin', skinSchema);
 const userSchema = new mongoose.Schema({
   sessionId:  { type: String, required: true, unique: true },
   favourites: { type: [String], default: [] },
-}, { strict: true });
+});
 const User = mongoose.model('User', userSchema);
 
 // ─── Session middleware ────────────────────────────────────────
@@ -83,16 +83,6 @@ const SEED = [
   { username: "micnald",              gender: "male",   description: "." },
   { username: "FriendlySpiderman761", gender: "male",  description: "." },
 ];
-
-async function fixIndexes() {
-  try {
-    // Drop old ip_1 index if it exists (leftover from previous version)
-    await mongoose.connection.collection('users').dropIndex('ip_1');
-    console.log('Dropped old ip_1 index');
-  } catch (e) {
-    // Index doesn't exist, that's fine
-  }
-}
 
 async function seedIfEmpty() {
   const count = await Skin.countDocuments();
@@ -334,67 +324,6 @@ app.patch('/api/skins/:id', async (req, res) => {
   res.json({ success: true, description: skin.description });
 });
 
-// ─── Photo Schema ────────────────────────────────────────────
-const photoSchema = new mongoose.Schema({
-  id:         { type: String, required: true, unique: true },
-  skinId:     { type: String, required: true },
-  sessionId:  { type: String, required: true },
-  imageData:  { type: String, required: true }, // base64
-  mimeType:   { type: String, default: 'image/jpeg' },
-  approved:   { type: Boolean, default: false },
-  pending:    { type: Boolean, default: true },
-  createdAt:  { type: String, default: () => new Date().toISOString() }
-});
-const Photo = mongoose.model('Photo', photoSchema);
-
-// ─── Photo API ────────────────────────────────────────────────
-// GET /api/skins/:id/photos — get approved photos for a skin
-app.get('/api/skins/:id/photos', async (req, res) => {
-  const photos = await Photo.find({ skinId: req.params.id, approved: true }, '-imageData').lean();
-  res.json(photos.map(p => ({ id: p.id, skinId: p.skinId, createdAt: p.createdAt })));
-});
-
-// GET /api/photos/:id/image — serve the actual image
-app.get('/api/photos/:id/image', async (req, res) => {
-  const photo = await Photo.findOne({ id: req.params.id, approved: true }).lean();
-  if (!photo) return res.status(404).send('Not found');
-  const buf = Buffer.from(photo.imageData, 'base64');
-  res.setHeader('Content-Type', photo.mimeType);
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.send(buf);
-});
-
-// POST /api/skins/:id/photos — upload a photo (max 2 per person per skin)
-app.post('/api/skins/:id/photos', async (req, res) => {
-  const sid = getSession(req, res);
-  const { imageData, mimeType } = req.body;
-  if (!imageData) return res.status(400).json({ error: 'No image data' });
-  if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) {
-    return res.status(400).json({ error: 'Only JPEG, PNG or WebP allowed' });
-  }
-  // Check size (~2MB base64 limit)
-  if (imageData.length > 2.8 * 1024 * 1024) {
-    return res.status(400).json({ error: 'Image too large (max 2MB)' });
-  }
-  // Check skin exists
-  const skin = await Skin.findOne({ id: req.params.id });
-  if (!skin) return res.status(404).json({ error: 'Skin not found' });
-  // Max 2 photos per person per skin
-  const existing = await Photo.countDocuments({ skinId: req.params.id, sessionId: sid });
-  if (existing >= 2) return res.status(400).json({ error: 'You can only submit 2 photos per skin' });
-  const photo = new Photo({
-    id: generateId(),
-    skinId: req.params.id,
-    sessionId: sid,
-    imageData,
-    mimeType,
-    approved: false,
-    pending: true,
-  });
-  await photo.save();
-  res.status(201).json({ success: true, message: 'Photo submitted for approval!' });
-});
-
 // ─── Admin middleware ────────────────────────────────────────
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
 
@@ -437,9 +366,7 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
     }).length;
     days.push({ label, count });
   }
-  const totalPhotos = await Photo.countDocuments({ approved: true });
-  const pendingPhotos = await Photo.countDocuments({ pending: true });
-  res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, totalPhotos, pendingPhotos, days });
+  res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, days });
 });
 
 // ─── Admin: Get all skins ────────────────────────────────────
@@ -466,39 +393,6 @@ app.delete('/api/admin/skins/:id', adminAuth, async (req, res) => {
   res.json({ success: true });
 });
 
-// ─── Admin: Get pending photos ───────────────────────────────
-app.get('/api/admin/photos', adminAuth, async (req, res) => {
-  const photos = await Photo.find({ pending: true }, '-imageData').lean();
-  res.json(photos);
-});
-
-// ─── Admin: Preview pending photo ────────────────────────────
-app.get('/api/admin/photos/:id/preview', adminAuth, async (req, res) => {
-  const photo = await Photo.findOne({ id: req.params.id }).lean();
-  if (!photo) return res.status(404).send('Not found');
-  const buf = Buffer.from(photo.imageData, 'base64');
-  res.setHeader('Content-Type', photo.mimeType);
-  res.setHeader('Cache-Control', 'no-store');
-  res.send(buf);
-});
-
-// ─── Admin: Approve photo ─────────────────────────────────────
-app.post('/api/admin/photos/:id/approve', adminAuth, async (req, res) => {
-  const photo = await Photo.findOne({ id: req.params.id });
-  if (!photo) return res.status(404).json({ error: 'Photo not found' });
-  photo.approved = true;
-  photo.pending = false;
-  await photo.save();
-  res.json({ success: true });
-});
-
-// ─── Admin: Reject photo ──────────────────────────────────────
-app.post('/api/admin/photos/:id/reject', adminAuth, async (req, res) => {
-  const result = await Photo.deleteOne({ id: req.params.id });
-  if (result.deletedCount === 0) return res.status(404).json({ error: 'Photo not found' });
-  res.json({ success: true });
-});
-
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
@@ -508,7 +402,6 @@ async function start() {
   if (!MONGO_URI) { console.error('❌ MONGO_URI not set!'); process.exit(1); }
   await mongoose.connect(MONGO_URI);
   console.log('✅ Connected to MongoDB');
-  await fixIndexes();
   await seedIfEmpty();
   app.listen(PORT, () => console.log(`🚀 RBXL Skin Gallery on port ${PORT}`));
 }
