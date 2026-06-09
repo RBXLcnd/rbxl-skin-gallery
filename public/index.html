@@ -1078,9 +1078,7 @@
     counter.textContent = (currentIndex + 1) + ' / ' + pool.length;
     document.getElementById('btn-prev').disabled = currentIndex === 0;
     document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1;
-    display.innerHTML = buildSkinCard(p, 'browse');
-    attachCardEvents(display, p, 'browse');
-    loadPhotosForSkin(p.id);
+    renderCards(display, [p], 'browse');
   }
 
   // ── Build card (NO inline onclick with data) ──────────────────
@@ -1112,7 +1110,7 @@
       : '';
 
     const avatarHtml = p.avatarUrl
-      ? '<img class="skin-avatar" src="' + p.avatarUrl + '" alt="' + h(p.username) + '" data-action="lightbox" data-url="' + p.avatarUrl + '" data-name="' + h(p.username) + '" onerror="this.style.display=&quot;none&quot;">'
+      ? '<img class="skin-avatar" src="' + p.avatarUrl + '" alt="' + h(p.username) + '" data-action="lightbox" data-url="' + p.avatarUrl + '" data-name="' + h(p.username) + '" onerror="imgErr(this)">'
       : '<div class="skin-avatar-placeholder">🎮</div>';
 
     return '<div class="skin-card" data-skinid="' + p.id + '">' +
@@ -1146,6 +1144,8 @@
       '</div></div>';
   }
 
+  function imgErr(el) { el.style.display = 'none'; }
+
   // h() = safe HTML attribute encoding
   function h(str) {
     return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
@@ -1176,6 +1176,19 @@
     skins.forEach(function(p) { loadPhotosForSkin(p.id); });
   }
 
+  // Global delegation for top list and admin panel
+  document.addEventListener('click', function(e) {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const id = btn.dataset.id;
+    if (action === 'jumpto') jumpTo(id);
+    else if (action === 'approve') adminApprovePhoto(id);
+    else if (action === 'reject') adminRejectPhoto(id);
+    else if (action === 'feature') adminToggleFeatured(id);
+    else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
+  });
+
   // ── Photos ───────────────────────────────────────────────────
   async function loadPhotosForSkin(skinId) {
     const el = document.getElementById('photo-grid-' + skinId);
@@ -1186,7 +1199,7 @@
       let html = photos.map(function(ph) {
         return '<img class="photo-thumb" src="/api/photos/' + ph.id + '/image"' +
           ' data-action="lightbox" data-url="/api/photos/' + ph.id + '/image" data-name="Screenshot"' +
-          ' onerror="this.parentNode.removeChild(this)">';
+          ' onerror="imgErr(this)">';
       }).join('');
       html += '<div class="photo-upload-btn" data-action="addphoto" data-id="' + skinId + '"><span>+</span><span class="photo-upload-label">Add photo</span></div>';
       el.innerHTML = html;
@@ -1377,9 +1390,9 @@
     }
     el.innerHTML = data.map(function(p, i) {
       const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '#' + (i+1);
-      return '<div class="rank-item" onclick="jumpTo('' + p.id + '')">' +
+      return '<div class="rank-item" data-action="jumpto" data-id="' + p.id + '">' +
         '<span class="rank-medal">' + medal + '</span>' +
-        (p.avatarUrl ? '<img class="rank-avatar" src="' + p.avatarUrl + '" onerror="this.style.display=&quot;none&quot;">' : '') +
+        (p.avatarUrl ? '<img class="rank-avatar" src="' + p.avatarUrl + '" onerror="imgErr(this)">' : '') +
         '<div class="rank-info"><div class="rank-name">' + h(p.username) + ' ' + GENDER_EMOJI[p.gender] + '</div>' +
         '<div class="rank-score"><span class="pos">👍 ' + p.likes + '</span> <span class="neg">👎 ' + p.dislikes + '</span> ⭐ ' + (p.score >= 0 ? '+' : '') + p.score + '</div></div></div>';
     }).join('');
@@ -1540,12 +1553,12 @@
           return '<div class="pending-photo-item">' +
             '<img class="pending-photo-img" src="/api/admin/photos/' + ph.id + '/preview"' +
             ' onclick="openLightbox('/api/admin/photos/' + ph.id + '/preview','Pending photo')"' +
-            ' onerror="this.style.display=&quot;none&quot;">' +
+            ' onerror="imgErr(this)">' +
             '<div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:500">Skin: ' + ph.skinId + '</div>' +
             '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div></div>' +
             '<div style="display:flex;gap:6px">' +
-            '<button class="btn btn-like btn-sm" onclick="adminApprovePhoto('' + ph.id + '')">✓</button>' +
-            '<button class="btn btn-danger btn-sm" onclick="adminRejectPhoto('' + ph.id + '')">✕</button>' +
+        '<button class="btn btn-like btn-sm" data-action="approve" data-id="' + ph.id + '">✓</button>' +
+        '<button class="btn btn-danger btn-sm" data-action="reject" data-id="' + ph.id + '">✕</button>' +
             '</div></div>';
         }).join('') + '</div>';
     }
@@ -1554,13 +1567,13 @@
       '<div class="admin-grid">' +
       skins.map(function(s) {
         return '<div class="admin-item ' + (s.featured ? 'featured-item' : '') + '">' +
-          (s.avatarUrl ? '<img class="admin-avatar" src="' + s.avatarUrl + '" onerror="this.style.display=&quot;none&quot;">' : '') +
+          (s.avatarUrl ? '<img class="admin-avatar" src="' + s.avatarUrl + '" onerror="imgErr(this)">' : '') +
           '<div class="admin-info">' +
           '<div class="admin-name">' + h(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
           '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
           '<div class="admin-actions">' +
-          '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" onclick="adminToggleFeatured('' + s.id + '')">⭐</button>' +
-          '<button class="btn btn-danger btn-sm" onclick="adminDeleteSkin('' + s.id + '','' + h(s.username) + '')">🗑️</button>' +
+        '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">' +
+        '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
           '</div></div>';
       }).join('') + '</div>';
 
