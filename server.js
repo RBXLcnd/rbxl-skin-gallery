@@ -312,15 +312,36 @@ app.post('/api/skins/:id/vote', async (req, res) => {
 
 // ─── API: Toggle favourite ────────────────────────────────────
 app.post('/api/skins/:id/favourite', async (req, res) => {
-  const sid = getSession(req, res);
-  const skin = await Skin.findOne({ id: req.params.id }).lean();
-  if (!skin) return res.status(404).json({ error: 'Skin not found' });
-  let user = await User.findOne({ sessionId: sid });
-  if (!user) user = new User({ sessionId: sid, favourites: [] });
-  if (user.favourites.includes(req.params.id)) user.favourites = user.favourites.filter(x => x !== req.params.id);
-  else user.favourites.push(req.params.id);
-  await user.save();
-  res.json({ favourited: user.favourites.includes(req.params.id) });
+  try {
+    const sid = getSession(req, res);
+    const skinId = req.params.id;
+
+    // Check if skin exists
+    const skinExists = await Skin.findOne({ id: skinId }, '_id').lean();
+    if (!skinExists) return res.status(404).json({ error: 'Skin not found' });
+
+    // Check if already favourited
+    const userDoc = await User.findOne({ sessionId: sid }, 'favourites').lean();
+    const alreadyFaved = userDoc && userDoc.favourites && userDoc.favourites.includes(skinId);
+
+    if (alreadyFaved) {
+      await User.updateOne(
+        { sessionId: sid },
+        { $pull: { favourites: skinId } }
+      );
+      return res.json({ favourited: false });
+    } else {
+      await User.updateOne(
+        { sessionId: sid },
+        { $addToSet: { favourites: skinId } },
+        { upsert: true }
+      );
+      return res.json({ favourited: true });
+    }
+  } catch (err) {
+    console.error('Favourite error:', err.message);
+    return res.status(500).json({ error: 'Failed to update favourite' });
+  }
 });
 
 // ─── API: Delete ─────────────────────────────────────────────
