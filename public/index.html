@@ -1497,22 +1497,6 @@
   }
 
   // ── Admin ────────────────────────────────────────────────────
-  async function loadAdminPhoto(photoId) {
-    try {
-      const r = await fetch('/api/admin/photos/' + photoId + '/preview', {
-        headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID }
-      });
-      if (!r.ok) { console.error('Photo preview failed:', r.status); return; }
-      const blob = await r.blob();
-      const url = URL.createObjectURL(blob);
-      const wrap = document.getElementById('prev-wrap-' + photoId);
-      if (wrap) {
-        wrap.innerHTML = '<img src="' + url + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;display:block">';
-        wrap.onclick = function() { openLightbox(url, 'Photo preview'); };
-      }
-    } catch(e) { console.error('loadAdminPhoto error:', e); }
-  }
-
   async function adminLogin() {
     const pw = document.getElementById('admin-pw').value;
     const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
