@@ -1183,6 +1183,7 @@
     const action = btn.dataset.action;
     const id = btn.dataset.id;
     if (action === 'jumpto') jumpTo(id);
+    else if (action === 'gotsubmit') showTab('submit');
     else if (action === 'approve') adminApprovePhoto(id);
     else if (action === 'reject') adminRejectPhoto(id);
     else if (action === 'feature') adminToggleFeatured(id);
@@ -1471,8 +1472,8 @@
     const data = await api('/api/skins/mine');
     const el = document.getElementById('my-skins-content');
     if (!Array.isArray(data) || !data.length) {
-      el.innerHTML = '<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven't submitted any skins yet.</div><br>' +
-        '<button class="btn btn-primary" onclick="showTab('submit')" style="margin-top:8px">📤 Submit a skin</button></div>';
+      el.innerHTML = '<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven\'t submitted any skins yet.</div><br>' +
+        '<button class="btn btn-primary" data-action="gotsubmit" style="margin-top:8px">📤 Submit a skin</button></div>';
       return;
     }
     renderCards(el, data, 'mine');
@@ -1529,7 +1530,7 @@
       statItems.map(function(s) {
         return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 4px;text-align:center">' +
           '<div style="font-size:16px">' + s[0] + '</div>' +
-          '<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:15px">' + s[2] + '</div>' +
+          '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:15px">' + s[2] + '</div>' +
           '<div style="font-size:9px;color:var(--muted)">' + s[1] + '</div></div>';
       }).join('') + '</div>';
 
@@ -1547,12 +1548,12 @@
     }
 
     if (pendingPhotos.length) {
-      html += '<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:#ffc800">⏳ PENDING PHOTOS (' + pendingPhotos.length + ')</div>' +
+      html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:#ffc800">⏳ PENDING PHOTOS (' + pendingPhotos.length + ')</div>' +
         '<div style="margin-bottom:14px">' +
         pendingPhotos.map(function(ph) {
           return '<div class="pending-photo-item">' +
             '<img class="pending-photo-img" src="/api/admin/photos/' + ph.id + '/preview"' +
-            ' onclick="openLightbox('/api/admin/photos/' + ph.id + '/preview','Pending photo')"' +
+            ' data-action="lightbox" data-url="/api/admin/photos/' + ph.id + '/preview" data-name="Pending photo"' +
             ' onerror="imgErr(this)">' +
             '<div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:500">Skin: ' + ph.skinId + '</div>' +
             '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div></div>' +
@@ -1563,7 +1564,7 @@
         }).join('') + '</div>';
     }
 
-    html += '<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS</div>' +
+    html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS</div>' +
       '<div class="admin-grid">' +
       skins.map(function(s) {
         return '<div class="admin-item ' + (s.featured ? 'featured-item' : '') + '">' +
