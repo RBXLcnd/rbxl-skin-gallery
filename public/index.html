@@ -1188,6 +1188,7 @@
     else if (action === 'reject') adminRejectPhoto(id);
     else if (action === 'feature') adminToggleFeatured(id);
     else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
+    else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
   });
 
   // ── Photos ───────────────────────────────────────────────────
