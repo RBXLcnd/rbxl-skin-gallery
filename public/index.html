@@ -700,6 +700,36 @@
     .btn-star:hover { background: rgba(255,200,0,0.2); }
     .btn-star.active { background: rgba(255,200,0,0.25); border-color: rgba(255,200,0,0.5); }
 
+    /* ── Photos ── */
+    .photo-section { margin-top: 12px; }
+    .photo-section-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; font-weight: 500; }
+    .photo-grid { display: flex; gap: 8px; flex-wrap: wrap; }
+    .photo-thumb {
+      width: 72px; height: 72px; border-radius: 8px;
+      object-fit: cover; cursor: pointer;
+      border: 1px solid var(--border);
+      transition: transform 0.15s;
+    }
+    .photo-thumb:hover { transform: scale(1.05); }
+    .photo-upload-btn {
+      width: 72px; height: 72px; border-radius: 8px;
+      background: var(--surface2); border: 1px dashed var(--border2);
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; cursor: pointer; gap: 4px;
+      font-size: 20px; color: var(--muted);
+      transition: all 0.15s;
+    }
+    .photo-upload-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+    .photo-upload-label { font-size: 10px; color: var(--muted); }
+
+    /* ── Admin pending photos ── */
+    .pending-photo-item {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 10px 14px;
+      display: flex; gap: 12px; align-items: center; margin-bottom: 8px;
+    }
+    .pending-photo-img { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; flex-shrink: 0; cursor: pointer; }
+
     /* ── Responsive ── */
     @media (max-width: 500px) {
       .header-stats { display: none; }
@@ -896,6 +926,23 @@
   </div>
 </div>
 
+<!-- Photo Upload Modal -->
+<div class="modal-overlay" id="photo-overlay">
+  <div class="modal" style="max-width:360px">
+    <h3>📸 Upload Screenshot</h3>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:12px">Max 2MB · JPEG, PNG or WebP · Max 2 photos per skin</p>
+    <div id="photo-preview-wrap" style="display:none;margin-bottom:10px;text-align:center">
+      <img id="photo-preview-img" style="max-width:100%;max-height:200px;border-radius:10px;border:1px solid var(--border)">
+    </div>
+    <input type="file" id="photo-file-input" accept="image/jpeg,image/png,image/webp" style="display:none" onchange="onPhotoSelected()">
+    <button class="btn btn-ghost btn-full" onclick="document.getElementById('photo-file-input').click()" style="margin-bottom:10px">📁 Choose File</button>
+    <div class="modal-btns">
+      <button class="btn btn-primary" id="photo-upload-btn" onclick="submitPhoto()" disabled>📤 Submit</button>
+      <button class="btn btn-ghost" onclick="closePhotoModal()">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- Lightbox -->
 <div class="lightbox" id="lightbox" onclick="closeLightbox()">
   <button class="lightbox-close" onclick="closeLightbox()">✕</button>
@@ -1068,7 +1115,15 @@
             ${context === 'mine' ? `<button class="btn btn-ghost btn-sm" onclick="openEdit('${p.id}','${p.description === '.' ? '' : escHtml(p.description)}')" title="Edit description">✏️</button>` : ''}
           </div>
         </div>
+        <div class="photo-section" id="photos-${p.id}">
+          <div class="photo-section-title">📸 Screenshots</div>
+          <div class="photo-grid" id="photo-grid-${p.id}">
+            <div style="font-size:11px;color:var(--hint)">Loading...</div>
+          </div>
+        </div>
       </div>`;
+    // Load photos async after render
+    setTimeout(() => loadPhotosForSkin(p.id), 0);
   }
 
   // ── Lightbox ─────────────────────────────────────────────────
@@ -1077,6 +1132,8 @@
     document.getElementById('lightbox-name').textContent = name;
     document.getElementById('lightbox').classList.add('open');
   }
+  // alias used by photo thumbs
+  function openLightboxByUrl(url, name) { openLightbox(url, name); }
   function closeLightbox() {
     document.getElementById('lightbox').classList.remove('open');
   }
@@ -1347,6 +1404,8 @@
           ['♀️', 'Female', stats.female],
           ['♂️', 'Male', stats.male],
           ['🌈', 'Other', stats.other],
+          ['📸', 'Photos', stats.totalPhotos],
+          ['⏳', 'Pending', stats.pendingPhotos],
         ].map(([icon, label, val]) => `
           <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px 8px;text-align:center">
             <div style="font-size:18px">${icon}</div>
@@ -1368,7 +1427,23 @@
           }).join('')}
         </div>
       </div>` : '';
-    el.innerHTML = statsHtml + `<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:var(--muted)">ALL SKINS</div>
+    // Load pending photos
+    const pendingPhotos = await api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
+    const pendingHtml = pendingPhotos.length ? `
+      <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:#ffc800">⏳ PENDING PHOTOS (${pendingPhotos.length})</div>
+      <div style="margin-bottom:16px">` + pendingPhotos.map(ph => `
+        <div class="pending-photo-item">
+          <img class="pending-photo-img" src="/api/admin/photos/${ph.id}/preview" onclick="openLightbox('/api/admin/photos/${ph.id}/preview','Pending photo')" onerror="this.style.display='none'">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:13px;font-weight:500">Skin: ${ph.skinId}</div>
+            <div style="font-size:11px;color:var(--muted)">${new Date(ph.createdAt).toLocaleDateString('en-GB')}</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-like btn-sm" onclick="adminApprovePhoto('${ph.id}')">✓ Approve</button>
+            <button class="btn btn-danger btn-sm" onclick="adminRejectPhoto('${ph.id}')">✕ Reject</button>
+          </div>
+        </div>`).join('') + '</div>' : '';
+    el.innerHTML = statsHtml + pendingHtml + `<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:var(--muted)">ALL SKINS</div>
       <div class="admin-grid">` + skins.map(s => `
       <div class="admin-item ${s.featured ? 'featured-item' : ''}">
         ${s.avatarUrl ? `<img class="admin-avatar" src="${s.avatarUrl}" onerror="this.style.display='none'">` : ''}
@@ -1390,12 +1465,97 @@
     await refreshAdmin(); loadSkins();
   }
 
+  async function adminApprovePhoto(id) {
+    const data = await api(`/api/admin/photos/${id}/approve`, { method: 'POST', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Photo approved!', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminRejectPhoto(id) {
+    const data = await api(`/api/admin/photos/${id}/reject`, { method: 'POST', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Photo rejected', 'success');
+    await refreshAdmin();
+  }
+
   async function adminDeleteSkin(id, name) {
     if (!confirm(`Delete "${name}"?`)) return;
     const data = await api(`/api/admin/skins/${id}`, { method: 'DELETE', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
     loadStats(); await refreshAdmin(); loadSkins();
+  }
+
+  // ── Photos ───────────────────────────────────────────────────
+  let uploadSkinId = null;
+  let uploadFileData = null;
+  let uploadMimeType = null;
+
+  async function loadPhotosForSkin(skinId) {
+    const el = document.getElementById('photo-grid-' + skinId);
+    if (!el) return;
+    const photos = await api(`/api/skins/${skinId}/photos`);
+    const canUpload = !photos.error;
+    const thumbs = (photos.error ? [] : photos).map(ph =>
+      `<img class="photo-thumb" src="/api/photos/${ph.id}/image" onclick="openLightboxUrl('/api/photos/${ph.id}/image','Screenshot')" onerror="this.style.display='none'">`
+    ).join('');
+    const uploadBtn = canUpload
+      ? `<div class="photo-upload-btn" onclick="openPhotoUpload('${skinId}')"><span>+</span><span class="photo-upload-label">Add photo</span></div>`
+      : '';
+    el.innerHTML = thumbs + uploadBtn;
+    if (!thumbs && !uploadBtn) el.parentElement.style.display = 'none';
+  }
+
+  function openPhotoUpload(skinId) {
+    uploadSkinId = skinId;
+    uploadFileData = null;
+    uploadMimeType = null;
+    document.getElementById('photo-file-input').value = '';
+    document.getElementById('photo-preview-wrap').style.display = 'none';
+    document.getElementById('photo-upload-btn').disabled = true;
+    document.getElementById('photo-overlay').classList.add('open');
+  }
+
+  function onPhotoSelected() {
+    const file = document.getElementById('photo-file-input').files[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { showToast('❌ Image too large (max 2MB)', 'error'); return; }
+    uploadMimeType = file.type;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const result = e.target.result;
+      uploadFileData = result.split(',')[1]; // base64 only
+      document.getElementById('photo-preview-img').src = result;
+      document.getElementById('photo-preview-wrap').style.display = 'block';
+      document.getElementById('photo-upload-btn').disabled = false;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function submitPhoto() {
+    if (!uploadFileData || !uploadSkinId) return;
+    const btn = document.getElementById('photo-upload-btn');
+    btn.disabled = true; btn.textContent = 'Uploading...';
+    const data = await api(`/api/skins/${uploadSkinId}/photos`, {
+      method: 'POST',
+      body: JSON.stringify({ imageData: uploadFileData, mimeType: uploadMimeType })
+    });
+    btn.disabled = false; btn.textContent = '📤 Submit';
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Photo submitted for approval!', 'success');
+    closePhotoModal();
+  }
+
+  function closePhotoModal() {
+    document.getElementById('photo-overlay').classList.remove('open');
+    uploadSkinId = null; uploadFileData = null;
+  }
+
+  function openLightboxUrl(url, name) {
+    document.getElementById('lightbox-img').src = url;
+    document.getElementById('lightbox-name').textContent = name;
+    document.getElementById('lightbox').classList.add('open');
   }
 
   // ── Toast ────────────────────────────────────────────────────
