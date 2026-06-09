@@ -982,6 +982,12 @@
   let pendingDeleteId = null;
   let searchPool = [];
   let adminAuthed = false;
+  let adminPw = null;
+  let uploadSkinId = null;
+  let uploadFileData = null;
+  let uploadMimeType = null;
+  let editId = null;
+  let shareId = null;
 
   // ── Session ID ───────────────────────────────────────────────
   let SESSION_ID = localStorage.getItem('rbxl_session_id');
@@ -1025,7 +1031,6 @@
   }
 
   // ── Tabs ─────────────────────────────────────────────────────
-  const ALL_TABS = ['browse', 'top', 'favourites', 'submit', 'mine', 'search', 'admin'];
   const MAIN_TABS = ['browse', 'top', 'favourites', 'submit', 'mine', 'admin'];
   function showTab(name) {
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', MAIN_TABS[i] === name));
@@ -1033,7 +1038,7 @@
     document.getElementById('panel-' + name).classList.add('active');
     if (name !== 'search') document.getElementById('search-input').value = '';
     if (name === 'browse' && pool.length === 0) loadSkins();
-    if (name === 'top') loadTop('any', document.querySelector('#panel-top .filter-pill') );
+    if (name === 'top') loadTop('any');
     if (name === 'favourites') loadFavourites();
     if (name === 'mine') loadMine();
     if (name === 'admin') loadAdminPanel();
@@ -1047,8 +1052,8 @@
     document.getElementById('btn-prev').disabled = true;
     document.getElementById('btn-next').disabled = true;
     document.getElementById('nav-counter').textContent = '— / —';
-    const data = await api(`/api/skins?gender=${gender}&sort=${sort}`);
-    pool = data;
+    const data = await api('/api/skins?gender=' + gender + '&sort=' + sort);
+    pool = Array.isArray(data) ? data : [];
     currentIndex = 0;
     renderCurrent();
   }
@@ -1069,10 +1074,11 @@
       return;
     }
     const p = pool[currentIndex];
-    counter.textContent = `${currentIndex + 1} / ${pool.length}`;
+    counter.textContent = (currentIndex + 1) + ' / ' + pool.length;
     document.getElementById('btn-prev').disabled = currentIndex === 0;
     document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1;
     display.innerHTML = buildSkinCard(p, 'browse');
+    loadPhotosForSkin(p.id);
   }
 
   // ── Skin card ────────────────────────────────────────────────
@@ -1081,49 +1087,107 @@
     const likedClass = p.voted === 'like' ? ' voted' : '';
     const dislikedClass = p.voted === 'dislike' ? ' voted' : '';
     const favClass = p.favourited ? ' active' : '';
-    const descText = p.description === '.' ? 'No description provided.' : p.description;
-    const descClass = p.description === '.' ? ' placeholder' : '';
-    const featuredBadge = p.featured ? `<div class="featured-badge">⭐ Featured</div>` : '';
-    return `
-      <div class="skin-card">
-        <div class="skin-card-accent ${p.gender}"></div>
-        <div class="skin-card-body">
-          ${featuredBadge}
-          <div class="skin-header">
-            ${p.avatarUrl
-              ? `<img class="skin-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onclick="openLightbox('${p.avatarUrl}','${escHtml(p.username)}')" onerror="this.style.display='none'">`
-              : `<div class="skin-avatar-placeholder">🎮</div>`}
-            <div class="skin-meta">
-              <div class="skin-username">${escHtml(p.username)}</div>
-              <div class="skin-badges"><span class="badge badge-${p.gender}">${GENDER_EMOJI[p.gender]} ${GENDER_LABEL[p.gender]}</span></div>
-              <div class="skin-date">Uploaded ${date}</div>
-            </div>
-            <div class="skin-score">
-              <span class="score-num score-like">👍 ${p.likes}</span>
-              <span class="score-num score-dislike">👎 ${p.dislikes}</span>
-            </div>
-          </div>
-          <div class="skin-desc${descClass}">${escHtml(descText)}</div>
-          <div class="skin-actions">
-            ${p.voted === 'own'
-              ? `<span class="own-label">Your skin</span>`
-              : `<button class="btn btn-like${likedClass}" onclick="vote('${p.id}','like','${context}')">👍 ${p.voted === 'like' ? 'Liked' : 'Like'}</button>
-                 <button class="btn btn-dislike${dislikedClass}" onclick="vote('${p.id}','dislike','${context}')">👎 ${p.voted === 'dislike' ? 'Disliked' : 'Dislike'}</button>`}
-            <button class="btn btn-fav${favClass}" onclick="toggleFav('${p.id}','${context}')" title="Favourite">⭐</button>
-            <button class="btn btn-ghost" onclick="copyAndTrack('${p.id}','${escHtml(p.username)}')" title="${p.copies ? p.copies + ' copies' : 'Copy username'}">📋 ${p.copies > 0 ? p.copies : ''} Copy</button>
-            <button class="btn btn-ghost" onclick="openShare('${p.id}','${escHtml(p.username)}')" title="Share">🔗</button>
-            ${context === 'mine' ? `<button class="btn btn-ghost btn-sm" onclick="openEdit('${p.id}','${p.description === '.' ? '' : escHtml(p.description)}')" title="Edit description">✏️</button>` : ''}
-          </div>
-        </div>
-        <div class="photo-section" id="photos-${p.id}">
-          <div class="photo-section-title">📸 Screenshots</div>
-          <div class="photo-grid" id="photo-grid-${p.id}">
-            <div style="font-size:11px;color:var(--hint)">Loading...</div>
-          </div>
-        </div>
-      </div>`;
-    // Load photos async after render
-    setTimeout(() => loadPhotosForSkin(p.id), 0);
+    const descText = (p.description === '.' || !p.description) ? 'No description provided.' : p.description;
+    const descClass = (p.description === '.' || !p.description) ? ' placeholder' : '';
+    const featuredBadge = p.featured ? '<div class="featured-badge">⭐ Featured</div>' : '';
+    const voteButtons = p.voted === 'own'
+      ? '<span class="own-label">Your skin</span>'
+      : '<button class="btn btn-like' + likedClass + '" onclick="vote('' + p.id + '','like','' + context + '')">' +
+        '👍 ' + (p.voted === 'like' ? 'Liked' : 'Like') + '</button>' +
+        '<button class="btn btn-dislike' + dislikedClass + '" onclick="vote('' + p.id + '','dislike','' + context + '')">' +
+        '👎 ' + (p.voted === 'dislike' ? 'Disliked' : 'Dislike') + '</button>';
+    const editBtn = context === 'mine'
+      ? '<button class="btn btn-ghost btn-sm" onclick="openEdit('' + p.id + '','' + escAttr(descText === 'No description provided.' ? '' : descText) + '')" title="Edit">✏️</button>'
+      : '';
+    const copyLabel = p.copies > 0 ? p.copies + ' Copy' : 'Copy';
+    return '<div class="skin-card">' +
+      '<div class="skin-card-accent ' + p.gender + '"></div>' +
+      '<div class="skin-card-body">' +
+      featuredBadge +
+      '<div class="skin-header">' +
+      (p.avatarUrl
+        ? '<img class="skin-avatar" src="' + p.avatarUrl + '" alt="' + escHtml(p.username) + '" onclick="openLightbox('' + p.avatarUrl + '','' + escAttr(p.username) + '')" onerror="this.style.display='none'">'
+        : '<div class="skin-avatar-placeholder">🎮</div>') +
+      '<div class="skin-meta">' +
+      '<div class="skin-username">' + escHtml(p.username) + '</div>' +
+      '<div class="skin-badges"><span class="badge badge-' + p.gender + '">' + GENDER_EMOJI[p.gender] + ' ' + GENDER_LABEL[p.gender] + '</span></div>' +
+      '<div class="skin-date">Uploaded ' + date + '</div>' +
+      '</div>' +
+      '<div class="skin-score"><span class="score-num score-like">👍 ' + p.likes + '</span><span class="score-num score-dislike">👎 ' + p.dislikes + '</span></div>' +
+      '</div>' +
+      '<div class="skin-desc' + descClass + '">' + escHtml(descText) + '</div>' +
+      '<div class="skin-actions">' +
+      voteButtons +
+      '<button class="btn btn-fav' + favClass + '" onclick="toggleFav('' + p.id + '','' + context + '')" title="Favourite">⭐</button>' +
+      '<button class="btn btn-ghost" onclick="copyAndTrack('' + p.id + '','' + escAttr(p.username) + '')">📋 ' + copyLabel + '</button>' +
+      '<button class="btn btn-ghost" onclick="openShare('' + p.id + '','' + escAttr(p.username) + '')">🔗</button>' +
+      editBtn +
+      '</div>' +
+      '<div class="photo-section">' +
+      '<div class="photo-section-title">📸 Screenshots</div>' +
+      '<div class="photo-grid" id="photo-grid-' + p.id + '"><div style="font-size:11px;color:var(--hint)">Loading...</div></div>' +
+      '</div>' +
+      '</div></div>';
+  }
+
+  // ── Photos ───────────────────────────────────────────────────
+  async function loadPhotosForSkin(skinId) {
+    const el = document.getElementById('photo-grid-' + skinId);
+    if (!el) return;
+    try {
+      const photos = await api('/api/skins/' + skinId + '/photos');
+      if (!Array.isArray(photos)) { el.innerHTML = ''; return; }
+      const thumbs = photos.map(ph =>
+        '<img class="photo-thumb" src="/api/photos/' + ph.id + '/image" onclick="openLightbox('/api/photos/' + ph.id + '/image','Screenshot')" onerror="this.parentNode.removeChild(this)">'
+      ).join('');
+      const uploadBtn = '<div class="photo-upload-btn" onclick="openPhotoUpload('' + skinId + '')"><span>+</span><span class="photo-upload-label">Add photo</span></div>';
+      el.innerHTML = thumbs + uploadBtn;
+    } catch (e) { el.innerHTML = ''; }
+  }
+
+  function openPhotoUpload(skinId) {
+    uploadSkinId = skinId;
+    uploadFileData = null;
+    uploadMimeType = null;
+    document.getElementById('photo-file-input').value = '';
+    document.getElementById('photo-preview-wrap').style.display = 'none';
+    document.getElementById('photo-upload-btn').disabled = true;
+    document.getElementById('photo-overlay').classList.add('open');
+  }
+
+  function onPhotoSelected() {
+    const file = document.getElementById('photo-file-input').files[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { showToast('❌ Image too large (max 2MB)', 'error'); return; }
+    uploadMimeType = file.type;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const result = e.target.result;
+      uploadFileData = result.split(',')[1];
+      document.getElementById('photo-preview-img').src = result;
+      document.getElementById('photo-preview-wrap').style.display = 'block';
+      document.getElementById('photo-upload-btn').disabled = false;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function submitPhoto() {
+    if (!uploadFileData || !uploadSkinId) return;
+    const btn = document.getElementById('photo-upload-btn');
+    btn.disabled = true; btn.textContent = 'Uploading...';
+    const data = await api('/api/skins/' + uploadSkinId + '/photos', {
+      method: 'POST',
+      body: JSON.stringify({ imageData: uploadFileData, mimeType: uploadMimeType })
+    });
+    btn.disabled = false; btn.innerHTML = '📤 Submit';
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Photo submitted for approval!', 'success');
+    closePhotoModal();
+  }
+
+  function closePhotoModal() {
+    document.getElementById('photo-overlay').classList.remove('open');
+    uploadSkinId = null; uploadFileData = null;
   }
 
   // ── Lightbox ─────────────────────────────────────────────────
@@ -1132,16 +1196,14 @@
     document.getElementById('lightbox-name').textContent = name;
     document.getElementById('lightbox').classList.add('open');
   }
-  // alias used by photo thumbs
-  function openLightboxByUrl(url, name) { openLightbox(url, name); }
   function closeLightbox() {
     document.getElementById('lightbox').classList.remove('open');
   }
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { closeLightbox(); closeModal(); closeEditModal(); closeShareModal(); closePhotoModal(); } });
 
   // ── Vote ─────────────────────────────────────────────────────
   async function vote(id, type, context) {
-    const data = await api(`/api/skins/${id}/vote`, { method: 'POST', body: JSON.stringify({ type }) });
+    const data = await api('/api/skins/' + id + '/vote', { method: 'POST', body: JSON.stringify({ type }) });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     updatePoolSkin(data);
     if (context === 'browse') renderCurrent();
@@ -1158,7 +1220,7 @@
 
   // ── Favourite ────────────────────────────────────────────────
   async function toggleFav(id, context) {
-    const data = await api(`/api/skins/${id}/favourite`, { method: 'POST' });
+    const data = await api('/api/skins/' + id + '/favourite', { method: 'POST' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     const idx = pool.findIndex(p => p.id === id);
     if (idx >= 0) pool[idx].favourited = data.favourited;
@@ -1172,34 +1234,28 @@
   // ── Copy ─────────────────────────────────────────────────────
   function copyAndTrack(id, username) {
     navigator.clipboard.writeText(username)
-      .then(() => showToast(`📋 "${username}" copied!`, 'success'))
-      .catch(() => showToast(`Username: ${username}`, ''));
-    // Track server-side
-    api(`/api/skins/${id}/copy`, { method: 'POST' }).then(() => {
-      // Update pool copy count
+      .then(function() { showToast('📋 "' + username + '" copied!', 'success'); })
+      .catch(function() { showToast('Username: ' + username, ''); });
+    api('/api/skins/' + id + '/copy', { method: 'POST' }).then(function() {
       const idx = pool.findIndex(p => p.id === id);
       if (idx >= 0) { pool[idx].copies = (pool[idx].copies || 0) + 1; renderCurrent(); }
-      const si = searchPool.findIndex(p => p.id === id);
-      if (si >= 0) { searchPool[si].copies = (searchPool[si].copies || 0) + 1; }
     });
   }
 
   // ── Share ─────────────────────────────────────────────────────
-  let shareId = null;
   function openShare(id, username) {
     shareId = id;
-    const url = `${location.origin}/?skin=${encodeURIComponent(username)}`;
+    const url = location.origin + '/?skin=' + encodeURIComponent(username);
     document.getElementById('share-url-display').textContent = url;
     document.getElementById('share-overlay').classList.add('open');
   }
   function copyShareLink() {
     const url = document.getElementById('share-url-display').textContent;
-    navigator.clipboard.writeText(url).then(() => showToast('🔗 Link copied!', 'success'));
+    navigator.clipboard.writeText(url).then(function() { showToast('🔗 Link copied!', 'success'); });
   }
   function closeShareModal() { document.getElementById('share-overlay').classList.remove('open'); }
 
   // ── Edit description ─────────────────────────────────────────
-  let editId = null;
   function openEdit(id, currentDesc) {
     editId = id;
     document.getElementById('edit-desc-input').value = currentDesc;
@@ -1210,12 +1266,11 @@
     if (!editId) return;
     const desc = document.getElementById('edit-desc-input').value.trim();
     if (!desc) { showToast('❌ Description cannot be empty', 'error'); return; }
-    const data = await api(`/api/skins/${editId}`, { method: 'PATCH', body: JSON.stringify({ description: desc }) });
+    const data = await api('/api/skins/' + editId, { method: 'PATCH', body: JSON.stringify({ description: desc }) });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Description updated!', 'success');
     closeEditModal();
     loadMine();
-    // Update in pool too
     const idx = pool.findIndex(p => p.id === editId);
     if (idx >= 0) { pool[idx].description = desc; renderCurrent(); }
   }
@@ -1229,15 +1284,15 @@
     document.getElementById('panel-search').classList.add('active');
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.getElementById('search-results').innerHTML = '<div class="empty"><span class="spinner"></span></div>';
-    searchTimer = setTimeout(() => doSearch(q), 350);
+    searchTimer = setTimeout(function() { doSearch(q); }, 350);
   }
 
   async function doSearch(q) {
     const el = document.getElementById('search-results');
-    const data = await api(`/api/skins/search?q=${encodeURIComponent(q)}`);
-    searchPool = data;
-    if (!data.length) {
-      el.innerHTML = `<div class="search-results-header"><span class="search-results-title">No results for "${escHtml(q)}"</span><button class="btn btn-ghost btn-sm" onclick="clearSearch()">← Back</button></div><div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">No skins found.</div></div>`;
+    const data = await api('/api/skins/search?q=' + encodeURIComponent(q));
+    searchPool = Array.isArray(data) ? data : [];
+    if (!searchPool.length) {
+      el.innerHTML = '<div class="search-results-header"><span class="search-results-title">No results for "' + escHtml(q) + '"</span><button class="btn btn-ghost btn-sm" onclick="clearSearch()">← Back</button></div><div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">No skins found.</div></div>';
       return;
     }
     reRenderSearch(q);
@@ -1246,8 +1301,9 @@
   function reRenderSearch(q) {
     const el = document.getElementById('search-results');
     const title = q || document.getElementById('search-input').value;
-    el.innerHTML = `<div class="search-results-header"><span class="search-results-title">"${escHtml(title)}" — ${searchPool.length} result${searchPool.length !== 1 ? 's' : ''}</span><button class="btn btn-ghost btn-sm" onclick="clearSearch()">← Back</button></div>` +
-      searchPool.map(p => buildSkinCard(p, 'search')).join('');
+    el.innerHTML = '<div class="search-results-header"><span class="search-results-title">"' + escHtml(title) + '" — ' + searchPool.length + ' result' + (searchPool.length !== 1 ? 's' : '') + '</span><button class="btn btn-ghost btn-sm" onclick="clearSearch()">← Back</button></div>' +
+      searchPool.map(function(p) { return buildSkinCard(p, 'search'); }).join('');
+    searchPool.forEach(function(p) { loadPhotosForSkin(p.id); });
   }
 
   function clearSearch() {
@@ -1257,39 +1313,34 @@
   }
 
   // ── Top 10 ───────────────────────────────────────────────────
-  async function loadTop(gender, btn) {
-    if (btn) {
-      document.querySelectorAll('#panel-top .filter-pill').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-    }
-    document.getElementById('top-list').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
+  async function loadTop(gender) {
     const g = gender || 'any';
-    const data = await api(`/api/skins/top?gender=${g}`);
-    renderTop(data);
+    document.getElementById('top-list').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
+    const data = await api('/api/skins/top?gender=' + g);
+    const el = document.getElementById('top-list');
+    if (!Array.isArray(data) || !data.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">🏆</div><div class="empty-text">No skins found.</div></div>'; return; }
+    el.innerHTML = data.map(function(p, i) {
+      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '<span class="rank-num">#' + (i+1) + '</span>';
+      return '<div class="rank-item" onclick="jumpTo('' + p.id + '')">' +
+        '<span class="rank-medal">' + medal + '</span>' +
+        (p.avatarUrl ? '<img class="rank-avatar" src="' + p.avatarUrl + '" alt="' + escHtml(p.username) + '" onerror="this.style.display='none'">' : '') +
+        '<div class="rank-info"><div class="rank-name">' + escHtml(p.username) + ' ' + GENDER_EMOJI[p.gender] + '</div>' +
+        '<div class="rank-score"><span class="pos">👍 ' + p.likes + '</span> <span class="neg">👎 ' + p.dislikes + '</span> ⭐ ' + (p.score >= 0 ? '+' : '') + p.score + '</div></div></div>';
+    }).join('');
   }
 
-  function renderTop(list) {
-    const el = document.getElementById('top-list');
-    if (!list.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">🏆</div><div class="empty-text">No skins found.</div></div>'; return; }
-    el.innerHTML = list.map((p, i) => {
-      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `<span class="rank-num">#${i + 1}</span>`;
-      return `<div class="rank-item" onclick="jumpTo('${p.id}')">
-        <span class="rank-medal">${medal}</span>
-        ${p.avatarUrl ? `<img class="rank-avatar" src="${p.avatarUrl}" alt="${escHtml(p.username)}" onerror="this.style.display='none'">` : ''}
-        <div class="rank-info">
-          <div class="rank-name">${escHtml(p.username)} ${GENDER_EMOJI[p.gender]}</div>
-          <div class="rank-score"><span class="pos">👍 ${p.likes}</span> &nbsp;<span class="neg">👎 ${p.dislikes}</span> &nbsp; ⭐ ${p.score >= 0 ? '+' : ''}${p.score}</div>
-        </div>
-      </div>`;
-    }).join('');
+  function setTopGender(gender, btn) {
+    document.querySelectorAll('#panel-top .filter-pill').forEach(function(b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+    loadTop(gender);
   }
 
   function jumpTo(id) {
     showTab('browse');
     document.getElementById('filter-sort').value = 'newest';
     document.getElementById('filter-gender').value = 'any';
-    loadSkins().then(() => {
-      const idx = pool.findIndex(p => p.id === id);
+    loadSkins().then(function() {
+      const idx = pool.findIndex(function(p) { return p.id === id; });
       if (idx >= 0) { currentIndex = idx; renderCurrent(); }
     });
   }
@@ -1299,8 +1350,12 @@
     document.getElementById('favs-content').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     const data = await api('/api/skins/favourites');
     const el = document.getElementById('favs-content');
-    if (!data.length) { el.innerHTML = '<div class="empty"><div class="empty-icon">⭐</div><div class="empty-text">No favourites yet.<br>Tap ⭐ on any skin to save it here.</div></div>'; return; }
-    el.innerHTML = data.map(p => buildSkinCard(p, 'favourites')).join('');
+    if (!Array.isArray(data) || !data.length) {
+      el.innerHTML = '<div class="empty"><div class="empty-icon">⭐</div><div class="empty-text">No favourites yet.<br>Tap ⭐ on any skin to save it here.</div></div>';
+      return;
+    }
+    el.innerHTML = data.map(function(p) { return buildSkinCard(p, 'favourites'); }).join('');
+    data.forEach(function(p) { loadPhotosForSkin(p.id); });
   }
 
   // ── Submit ───────────────────────────────────────────────────
@@ -1309,16 +1364,16 @@
     document.getElementById('preview-wrap').classList.remove('visible');
     const val = document.getElementById('inp-username').value.trim();
     if (val.length < 3) return;
-    previewTimer = setTimeout(async () => {
+    previewTimer = setTimeout(async function() {
       try {
         const r1 = await fetch('https://users.roblox.com/v1/usernames/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usernames: [val], excludeBannedUsers: false }) });
         const d1 = await r1.json();
         if (!d1?.data?.[0]?.id) return;
-        const r2 = await fetch(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${d1.data[0].id}&size=420x420&format=Png&isCircular=false`);
+        const r2 = await fetch('https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=' + d1.data[0].id + '&size=420x420&format=Png&isCircular=false');
         const d2 = await r2.json();
         const url = d2?.data?.[0]?.imageUrl;
         if (url) { document.getElementById('preview-img').src = url; document.getElementById('preview-wrap').classList.add('visible'); }
-      } catch {}
+      } catch(e) {}
     }, 700);
   }
 
@@ -1345,20 +1400,24 @@
     document.getElementById('my-skins-content').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     const data = await api('/api/skins/mine');
     const el = document.getElementById('my-skins-content');
-    if (!data.length) { el.innerHTML = `<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven't submitted any skins yet.</div><br><button class="btn btn-primary" onclick="showTab('submit')" style="margin-top:8px">📤 Submit a skin</button></div>`; return; }
-    el.innerHTML = data.map(p => buildSkinCard(p, 'mine')).join('');
+    if (!Array.isArray(data) || !data.length) {
+      el.innerHTML = '<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">You haven't submitted any skins yet.</div><br><button class="btn btn-primary" onclick="showTab('submit')" style="margin-top:8px">📤 Submit a skin</button></div>';
+      return;
+    }
+    el.innerHTML = data.map(function(p) { return buildSkinCard(p, 'mine'); }).join('');
+    data.forEach(function(p) { loadPhotosForSkin(p.id); });
   }
 
   // ── Delete ───────────────────────────────────────────────────
   function askDelete(id, name) {
     pendingDeleteId = id;
-    document.getElementById('modal-msg').textContent = `Delete "${name}"? This cannot be undone.`;
+    document.getElementById('modal-msg').textContent = 'Delete "' + name + '"? This cannot be undone.';
     document.getElementById('modal-overlay').classList.add('open');
   }
   function closeModal() { document.getElementById('modal-overlay').classList.remove('open'); pendingDeleteId = null; }
   async function confirmDelete() {
     if (!pendingDeleteId) return;
-    const data = await api(`/api/skins/${pendingDeleteId}`, { method: 'DELETE' });
+    const data = await api('/api/skins/' + pendingDeleteId, { method: 'DELETE' });
     closeModal();
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
@@ -1376,211 +1435,127 @@
     await refreshAdmin();
   }
 
-  let adminPw = null;
+  function loadAdminPanel() {
+    // shows login form if not authed, otherwise refresh
+    if (adminAuthed) refreshAdmin();
+  }
 
   async function refreshAdmin() {
-    const [skins, stats] = await Promise.all([
-      api('/api/admin/skins', { headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } }),
-      api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } })
+    const [skins, stats, pendingPhotos] = await Promise.all([
+      api('/api/admin/skins', { headers: { 'x-admin-pw': adminPw } }),
+      api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw } }),
+      api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw } })
     ]);
-    renderAdminPanel(skins, stats);
+    renderAdminPanel(skins, stats, Array.isArray(pendingPhotos) ? pendingPhotos : []);
   }
 
-  function loadAdminPanel() {
-    if (!adminAuthed) return; // show login form, already in HTML
-  }
-
-  function renderAdminPanel(skins, stats) {
+  function renderAdminPanel(skins, stats, pendingPhotos) {
     const el = document.getElementById('admin-content');
     if (!skins || skins.error) { el.innerHTML = '<div class="empty">Failed to load.</div>'; return; }
-    const statsHtml = stats ? `
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">
-        ${[
-          ['🎮', 'Total Skins', stats.total],
-          ['⭐', 'Featured', stats.featured],
-          ['👍', 'Total Likes', stats.totalLikes],
-          ['👎', 'Total Dislikes', stats.totalDislikes],
-          ['📋', 'Total Copies', stats.totalCopies],
-          ['♀️', 'Female', stats.female],
-          ['♂️', 'Male', stats.male],
-          ['🌈', 'Other', stats.other],
-          ['📸', 'Photos', stats.totalPhotos],
-          ['⏳', 'Pending', stats.pendingPhotos],
-        ].map(([icon, label, val]) => `
-          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px 8px;text-align:center">
-            <div style="font-size:18px">${icon}</div>
-            <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:16px">${val}</div>
-            <div style="font-size:10px;color:var(--muted)">${label}</div>
-          </div>`).join('')}
-      </div>
-      <div style="margin-bottom:16px">
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Skins submitted — last 7 days</div>
-        <div style="display:flex;align-items:flex-end;gap:4px;height:50px">
-          ${stats.days.map(d => {
-            const max = Math.max(...stats.days.map(x => x.count), 1);
-            const h = Math.max(4, Math.round((d.count / max) * 46));
-            return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px">
-              <div style="font-size:9px;color:var(--muted)">${d.count || ''}</div>
-              <div style="height:${h}px;width:100%;background:var(--accent);border-radius:3px 3px 0 0;opacity:0.7"></div>
-              <div style="font-size:9px;color:var(--muted);white-space:nowrap">${d.label}</div>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>` : '';
-    // Load pending photos
-    const pendingPhotos = await api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
-    const pendingHtml = pendingPhotos.length ? `
-      <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:#ffc800">⏳ PENDING PHOTOS (${pendingPhotos.length})</div>
-      <div style="margin-bottom:16px">` + pendingPhotos.map(ph => `
-        <div class="pending-photo-item">
-          <img class="pending-photo-img" src="/api/admin/photos/${ph.id}/preview" onclick="openLightbox('/api/admin/photos/${ph.id}/preview','Pending photo')" onerror="this.style.display='none'">
-          <div style="flex:1;min-width:0">
-            <div style="font-size:13px;font-weight:500">Skin: ${ph.skinId}</div>
-            <div style="font-size:11px;color:var(--muted)">${new Date(ph.createdAt).toLocaleDateString('en-GB')}</div>
-          </div>
-          <div style="display:flex;gap:6px">
-            <button class="btn btn-like btn-sm" onclick="adminApprovePhoto('${ph.id}')">✓ Approve</button>
-            <button class="btn btn-danger btn-sm" onclick="adminRejectPhoto('${ph.id}')">✕ Reject</button>
-          </div>
-        </div>`).join('') + '</div>' : '';
-    el.innerHTML = statsHtml + pendingHtml + `<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:var(--muted)">ALL SKINS</div>
-      <div class="admin-grid">` + skins.map(s => `
-      <div class="admin-item ${s.featured ? 'featured-item' : ''}">
-        ${s.avatarUrl ? `<img class="admin-avatar" src="${s.avatarUrl}" onerror="this.style.display='none'">` : ''}
-        <div class="admin-info">
-          <div class="admin-name">${escHtml(s.username)} ${GENDER_EMOJI[s.gender]}${s.featured ? ' ⭐' : ''}</div>
-          <div class="admin-sub">👍${s.likes} 👎${s.dislikes} 📋${s.copies || 0}</div>
-        </div>
-        <div class="admin-actions">
-          <button class="btn btn-star btn-sm ${s.featured ? 'active' : ''}" onclick="adminToggleFeatured('${s.id}')" title="Toggle featured">⭐</button>
-          <button class="btn btn-danger btn-sm" onclick="adminDeleteSkin('${s.id}','${escHtml(s.username)}')">🗑️</button>
-        </div>
-      </div>`).join('') + '</div>';
+    const statItems = [
+      ['🎮','Total',stats.total],['⭐','Featured',stats.featured],
+      ['👍','Likes',stats.totalLikes],['👎','Dislikes',stats.totalDislikes],
+      ['📋','Copies',stats.totalCopies],['📸','Photos',stats.totalPhotos||0],
+      ['⏳','Pending',stats.pendingPhotos||0],['♀️','Female',stats.female],
+    ];
+    const statsHtml = stats ? '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:14px">' +
+      statItems.map(function(s) {
+        return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 4px;text-align:center">' +
+          '<div style="font-size:16px">' + s[0] + '</div>' +
+          '<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:15px">' + s[2] + '</div>' +
+          '<div style="font-size:9px;color:var(--muted)">' + s[1] + '</div></div>';
+      }).join('') + '</div>' +
+      '<div style="margin-bottom:14px"><div style="font-size:11px;color:var(--muted);margin-bottom:6px">Last 7 days</div>' +
+      '<div style="display:flex;align-items:flex-end;gap:3px;height:48px">' +
+      stats.days.map(function(d) {
+        const max = Math.max.apply(null, stats.days.map(function(x){return x.count;})) || 1;
+        const h = Math.max(3, Math.round((d.count / max) * 44));
+        return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px">' +
+          '<div style="font-size:9px;color:var(--muted)">' + (d.count||'') + '</div>' +
+          '<div style="height:' + h + 'px;width:100%;background:var(--accent);border-radius:3px 3px 0 0;opacity:0.75"></div>' +
+          '<div style="font-size:9px;color:var(--muted)">' + d.label + '</div></div>';
+      }).join('') + '</div></div>' : '';
+
+    const pendingHtml = pendingPhotos.length ? '<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:#ffc800">⏳ PENDING PHOTOS (' + pendingPhotos.length + ')</div>' +
+      '<div style="margin-bottom:14px">' + pendingPhotos.map(function(ph) {
+        return '<div class="pending-photo-item">' +
+          '<img class="pending-photo-img" src="/api/admin/photos/' + ph.id + '/preview" onclick="openLightbox('/api/admin/photos/' + ph.id + '/preview','Pending photo')" onerror="this.style.display='none'">' +
+          '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:500">Skin: ' + ph.skinId + '</div>' +
+          '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div></div>' +
+          '<div style="display:flex;gap:6px">' +
+          '<button class="btn btn-like btn-sm" onclick="adminApprovePhoto('' + ph.id + '')">✓</button>' +
+          '<button class="btn btn-danger btn-sm" onclick="adminRejectPhoto('' + ph.id + '')">✕</button>' +
+          '</div></div>';
+      }).join('') + '</div>' : '';
+
+    el.innerHTML = statsHtml + pendingHtml +
+      '<div style="font-family:'Syne',sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS</div>' +
+      '<div class="admin-grid">' + skins.map(function(s) {
+        return '<div class="admin-item ' + (s.featured ? 'featured-item' : '') + '">' +
+          (s.avatarUrl ? '<img class="admin-avatar" src="' + s.avatarUrl + '" onerror="this.style.display='none'">' : '') +
+          '<div class="admin-info"><div class="admin-name">' + escHtml(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
+          '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
+          '<div class="admin-actions">' +
+          '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" onclick="adminToggleFeatured('' + s.id + '')">⭐</button>' +
+          '<button class="btn btn-danger btn-sm" onclick="adminDeleteSkin('' + s.id + '','' + escAttr(s.username) + '')">🗑️</button>' +
+          '</div></div>';
+      }).join('') + '</div>';
   }
 
   async function adminToggleFeatured(id) {
-    const data = await api(`/api/admin/skins/${id}/feature`, { method: 'POST', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
+    const data = await api('/api/admin/skins/' + id + '/feature', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    showToast(data.featured ? '⭐ Skin featured!' : '✖️ Removed from featured', 'success');
+    showToast(data.featured ? '⭐ Featured!' : '✖️ Unfeatured', 'success');
     await refreshAdmin(); loadSkins();
   }
 
+  async function adminDeleteSkin(id, name) {
+    if (!confirm('Delete "' + name + '"?')) return;
+    const data = await api('/api/admin/skins/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Skin deleted', 'success');
+    loadStats(); await refreshAdmin(); loadSkins();
+  }
+
   async function adminApprovePhoto(id) {
-    const data = await api(`/api/admin/photos/${id}/approve`, { method: 'POST', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
+    const data = await api('/api/admin/photos/' + id + '/approve', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Photo approved!', 'success');
     await refreshAdmin();
   }
 
   async function adminRejectPhoto(id) {
-    const data = await api(`/api/admin/photos/${id}/reject`, { method: 'POST', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
+    const data = await api('/api/admin/photos/' + id + '/reject', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Photo rejected', 'success');
     await refreshAdmin();
   }
 
-  async function adminDeleteSkin(id, name) {
-    if (!confirm(`Delete "${name}"?`)) return;
-    const data = await api(`/api/admin/skins/${id}`, { method: 'DELETE', headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID } });
-    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    showToast('🗑️ Skin deleted', 'success');
-    loadStats(); await refreshAdmin(); loadSkins();
-  }
-
-  // ── Photos ───────────────────────────────────────────────────
-  let uploadSkinId = null;
-  let uploadFileData = null;
-  let uploadMimeType = null;
-
-  async function loadPhotosForSkin(skinId) {
-    const el = document.getElementById('photo-grid-' + skinId);
-    if (!el) return;
-    const photos = await api(`/api/skins/${skinId}/photos`);
-    const canUpload = !photos.error;
-    const thumbs = (photos.error ? [] : photos).map(ph =>
-      `<img class="photo-thumb" src="/api/photos/${ph.id}/image" onclick="openLightboxUrl('/api/photos/${ph.id}/image','Screenshot')" onerror="this.style.display='none'">`
-    ).join('');
-    const uploadBtn = canUpload
-      ? `<div class="photo-upload-btn" onclick="openPhotoUpload('${skinId}')"><span>+</span><span class="photo-upload-label">Add photo</span></div>`
-      : '';
-    el.innerHTML = thumbs + uploadBtn;
-    if (!thumbs && !uploadBtn) el.parentElement.style.display = 'none';
-  }
-
-  function openPhotoUpload(skinId) {
-    uploadSkinId = skinId;
-    uploadFileData = null;
-    uploadMimeType = null;
-    document.getElementById('photo-file-input').value = '';
-    document.getElementById('photo-preview-wrap').style.display = 'none';
-    document.getElementById('photo-upload-btn').disabled = true;
-    document.getElementById('photo-overlay').classList.add('open');
-  }
-
-  function onPhotoSelected() {
-    const file = document.getElementById('photo-file-input').files[0];
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) { showToast('❌ Image too large (max 2MB)', 'error'); return; }
-    uploadMimeType = file.type;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const result = e.target.result;
-      uploadFileData = result.split(',')[1]; // base64 only
-      document.getElementById('photo-preview-img').src = result;
-      document.getElementById('photo-preview-wrap').style.display = 'block';
-      document.getElementById('photo-upload-btn').disabled = false;
-    };
-    reader.readAsDataURL(file);
-  }
-
-  async function submitPhoto() {
-    if (!uploadFileData || !uploadSkinId) return;
-    const btn = document.getElementById('photo-upload-btn');
-    btn.disabled = true; btn.textContent = 'Uploading...';
-    const data = await api(`/api/skins/${uploadSkinId}/photos`, {
-      method: 'POST',
-      body: JSON.stringify({ imageData: uploadFileData, mimeType: uploadMimeType })
-    });
-    btn.disabled = false; btn.textContent = '📤 Submit';
-    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    showToast('✅ Photo submitted for approval!', 'success');
-    closePhotoModal();
-  }
-
-  function closePhotoModal() {
-    document.getElementById('photo-overlay').classList.remove('open');
-    uploadSkinId = null; uploadFileData = null;
-  }
-
-  function openLightboxUrl(url, name) {
-    document.getElementById('lightbox-img').src = url;
-    document.getElementById('lightbox-name').textContent = name;
-    document.getElementById('lightbox').classList.add('open');
-  }
-
   // ── Toast ────────────────────────────────────────────────────
   let toastTimer = null;
-  function showToast(msg, type = '') {
+  function showToast(msg, type) {
     const t = document.getElementById('toast');
     t.textContent = msg;
     t.className = 'toast visible' + (type ? ' ' + type : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('visible'), 2800);
+    toastTimer = setTimeout(function() { t.classList.remove('visible'); }, 2800);
   }
 
   function escHtml(str) {
     return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
+  function escAttr(str) {
+    return String(str).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
+  }
 
   // ── Init ─────────────────────────────────────────────────────
   initTheme();
   loadStats();
-  // Handle shared skin link (?skin=username)
   const urlParams = new URLSearchParams(location.search);
   const sharedSkin = urlParams.get('skin');
   if (sharedSkin) {
-    loadSkins().then(() => {
-      const idx = pool.findIndex(p => p.username.toLowerCase() === sharedSkin.toLowerCase());
+    loadSkins().then(function() {
+      const idx = pool.findIndex(function(p) { return p.username.toLowerCase() === sharedSkin.toLowerCase(); });
       if (idx >= 0) { currentIndex = idx; renderCurrent(); }
     });
   } else {
