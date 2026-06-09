@@ -275,18 +275,37 @@ app.post('/api/skins', async (req, res) => {
 app.post('/api/skins/:id/vote', async (req, res) => {
   const { type } = req.body;
   if (!['like', 'dislike'].includes(type)) return res.status(400).json({ error: 'Invalid type' });
-  const skin = await Skin.findOne({ id: req.params.id });
-  if (!skin) return res.status(404).json({ error: 'Skin not found' });
   const sid = getSession(req, res);
-  if (skin.submittedBy === sid) return res.status(403).json({ error: "You can't vote on your own skin" });
+
+  // Check ownership first
+  const check = await Skin.findOne({ id: req.params.id }, 'submittedBy').lean();
+  if (!check) return res.status(404).json({ error: 'Skin not found' });
+  if (check.submittedBy === sid) return res.status(403).json({ error: "You can't vote on your own skin" });
+
+  const alreadyLiked = await Skin.findOne({ id: req.params.id, likes: sid }).lean();
+  const alreadyDisliked = await Skin.findOne({ id: req.params.id, dislikes: sid }).lean();
+
+  let update;
   if (type === 'like') {
-    if (skin.likes.includes(sid)) skin.likes = skin.likes.filter(x => x !== sid);
-    else { skin.likes.push(sid); skin.dislikes = skin.dislikes.filter(x => x !== sid); }
+    if (alreadyLiked) {
+      update = { $pull: { likes: sid } };
+    } else {
+      update = { $addToSet: { likes: sid }, $pull: { dislikes: sid } };
+    }
   } else {
-    if (skin.dislikes.includes(sid)) skin.dislikes = skin.dislikes.filter(x => x !== sid);
-    else { skin.dislikes.push(sid); skin.likes = skin.likes.filter(x => x !== sid); }
+    if (alreadyDisliked) {
+      update = { $pull: { dislikes: sid } };
+    } else {
+      update = { $addToSet: { dislikes: sid }, $pull: { likes: sid } };
+    }
   }
-  await skin.save();
+
+  const skin = await Skin.findOneAndUpdate(
+    { id: req.params.id },
+    update,
+    { new: true }
+  );
+  if (!skin) return res.status(404).json({ error: 'Skin not found' });
   const favs = await getUserFavourites(sid);
   res.json(publicSkin(skin.toObject(), sid, favs));
 });
