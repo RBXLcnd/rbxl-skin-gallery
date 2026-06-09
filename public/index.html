@@ -1196,7 +1196,7 @@
     if (!el) return;
     try {
       const photos = await api('/api/skins/' + skinId + '/photos');
-      if (!Array.isArray(photos)) { el.innerHTML = ''; return; }
+      if (!photos || !Array.isArray(photos)) { el.innerHTML = '<div class="photo-upload-btn" data-action="addphoto" data-id="' + skinId + '"><span>+</span><span class="photo-upload-label">Add photo</span></div>'; return; }
       let html = photos.map(function(ph) {
         return '<img class="photo-thumb" src="/api/photos/' + ph.id + '/image"' +
           ' data-action="lightbox" data-url="/api/photos/' + ph.id + '/image" data-name="Screenshot"' +
