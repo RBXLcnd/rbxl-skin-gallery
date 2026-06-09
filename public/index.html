@@ -1502,16 +1502,15 @@
       const r = await fetch('/api/admin/photos/' + photoId + '/preview', {
         headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID }
       });
-      if (!r.ok) return;
+      if (!r.ok) { console.error('Photo preview failed:', r.status); return; }
       const blob = await r.blob();
       const url = URL.createObjectURL(blob);
-      const img = document.getElementById('prev-' + photoId);
-      if (img) {
-        img.src = url;
-        img.style.cursor = 'pointer';
-        img.onclick = function() { openLightbox(url, 'Photo preview'); };
+      const wrap = document.getElementById('prev-wrap-' + photoId);
+      if (wrap) {
+        wrap.innerHTML = '<img src="' + url + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;display:block">';
+        wrap.onclick = function() { openLightbox(url, 'Photo preview'); };
       }
-    } catch(e) {}
+    } catch(e) { console.error('loadAdminPhoto error:', e); }
   }
 
   async function adminLogin() {
@@ -1570,10 +1569,11 @@
         '<div style="margin-bottom:14px">' +
         pendingPhotos.map(function(ph) {
           return '<div class="pending-photo-item">' +
-            '<img class="pending-photo-img" id="prev-' + ph.id + '" src="" ' +
-            ' data-photoid="' + ph.id + '"' +
-            ' onerror="imgErr(this)">' +
-            '<div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:500">Skin ID: ' + ph.skinId + '</div>' +
+            '<div class="pending-photo-preview" id="prev-wrap-' + ph.id + '" style="width:64px;height:64px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;cursor:pointer">' +
+              '<span style="font-size:22px">📸</span>' +
+            '</div>' +
+            '<div style="flex:1;min-width:0">' +
+              '<div style="font-size:12px;font-weight:500">' + (skins.find(function(s){return s.id===ph.skinId;})||{username:'Unknown'}).username + '</div>' +
             '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div></div>' +
             '<div style="display:flex;gap:6px">' +
         '<button class="btn btn-like btn-sm" data-action="approve" data-id="' + ph.id + '">✓</button>' +
