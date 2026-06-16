@@ -1512,14 +1512,14 @@
       api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw } }),
       api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw } })
     ]);
-    renderAdminPanel(
+    await renderAdminPanel(
       Array.isArray(skins) ? skins : [],
       stats || {},
       Array.isArray(pending) ? pending : []
     );
   }
 
-  function renderAdminPanel(skins, stats, pendingPhotos) {
+  async function renderAdminPanel(skins, stats, pendingPhotos) {
     const el = document.getElementById('admin-content');
     const statItems = [
       ['🎮','Total',stats.total||0],['⭐','Featured',stats.featured||0],
@@ -1549,19 +1549,38 @@
     }
 
     if (pendingPhotos.length) {
+      // Load all photo blobs BEFORE building HTML
+      const photoBlobs = {};
+      await Promise.all(pendingPhotos.map(async function(ph) {
+        try {
+          const r = await fetch('/api/admin/photos/' + ph.id + '/preview', {
+            headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID }
+          });
+          if (r.ok) {
+            const blob = await r.blob();
+            photoBlobs[ph.id] = URL.createObjectURL(blob);
+          }
+        } catch(e) {}
+      }));
+
       html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:#ffc800">⏳ PENDING PHOTOS (' + pendingPhotos.length + ')</div>' +
         '<div style="margin-bottom:14px">' +
         pendingPhotos.map(function(ph) {
+          const skinObj = skins.find(function(s){return s.id===ph.skinId;});
+          const skinUsername = skinObj ? skinObj.username : 'Unknown skin';
+          const blobUrl = photoBlobs[ph.id];
+          const imgHtml = blobUrl
+            ? '<img src="' + blobUrl + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;cursor:pointer;flex-shrink:0" data-action="lightbox" data-url="' + blobUrl + '" data-name="' + skinUsername + '">'
+            : '<div style="width:64px;height:64px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:22px">⚠️</div>';
           return '<div class="pending-photo-item">' +
-            '<div class="pending-photo-preview" id="prev-wrap-' + ph.id + '" style="width:64px;height:64px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;cursor:pointer">' +
-              '<span style="font-size:22px">📸</span>' +
-            '</div>' +
+            imgHtml +
             '<div style="flex:1;min-width:0">' +
-              '<div style="font-size:12px;font-weight:500">' + (skins.find(function(s){return s.id===ph.skinId;})||{username:'Unknown'}).username + '</div>' +
-            '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div></div>' +
+              '<div style="font-size:12px;font-weight:500">' + skinUsername + '</div>' +
+              '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div>' +
+            '</div>' +
             '<div style="display:flex;gap:6px">' +
-        '<button class="btn btn-like btn-sm" data-action="approve" data-id="' + ph.id + '">✓</button>' +
-        '<button class="btn btn-danger btn-sm" data-action="reject" data-id="' + ph.id + '">✕</button>' +
+              '<button class="btn btn-like btn-sm" data-action="approve" data-id="' + ph.id + '">✓</button>' +
+              '<button class="btn btn-danger btn-sm" data-action="reject" data-id="' + ph.id + '">✕</button>' +
             '</div></div>';
         }).join('') + '</div>';
     }
@@ -1575,13 +1594,14 @@
           '<div class="admin-name">' + h(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
           '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
           '<div class="admin-actions">' +
-        '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">' +
-        '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
+          '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">⭐</button>' +
+          '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
           '</div></div>';
       }).join('') + '</div>';
 
     el.innerHTML = html;
   }
+
 
   async function adminToggleFeatured(id) {
     const data = await api('/api/admin/skins/' + id + '/feature', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
