@@ -730,6 +730,45 @@
     }
     .pending-photo-img { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; flex-shrink: 0; cursor: pointer; }
 
+    /* ── Disclaimer modal ── */
+    .disclaimer-overlay {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.85);
+      z-index: 400;
+      align-items: center; justify-content: center;
+      padding: 1rem;
+    }
+    .disclaimer-overlay.open { display: flex; }
+    .disclaimer-box {
+      background: var(--surface2);
+      border: 1px solid var(--border2);
+      border-radius: var(--radius-lg);
+      padding: 1.75rem;
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+    }
+    .disclaimer-icon { font-size: 40px; margin-bottom: 12px; }
+    .disclaimer-box h2 { font-family: 'Syne', sans-serif; font-size: 18px; margin-bottom: 12px; }
+    .disclaimer-box p { font-size: 13px; color: var(--muted); line-height: 1.6; margin-bottom: 1rem; text-align: left; }
+    .disclaimer-box ul { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 0 0 1rem 0; padding-left: 20px; text-align: left; }
+
+    /* ── Tickets ── */
+    .ticket-item {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px;
+    }
+    .ticket-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .ticket-subject { font-weight: 600; font-size: 14px; }
+    .ticket-status { font-size: 10px; padding: 2px 8px; border-radius: 20px; font-weight: 500; }
+    .ticket-status.open { background: rgba(255,200,0,0.15); color: #ffc800; }
+    .ticket-status.answered { background: rgba(87,242,135,0.15); color: var(--like); }
+    .ticket-status.closed { background: var(--surface3); color: var(--muted); }
+    .ticket-message { font-size: 13px; color: var(--muted); margin-bottom: 6px; white-space: pre-wrap; }
+    .ticket-reply { background: var(--surface2); border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px 10px; font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+    .ticket-date { font-size: 11px; color: var(--hint); }
+
     /* ── Responsive ── */
     @media (max-width: 500px) {
       .header-stats { display: none; }
@@ -739,6 +778,21 @@
   </style>
 </head>
 <body>
+
+<!-- Disclaimer Modal -->
+<div class="disclaimer-overlay" id="disclaimer-overlay">
+  <div class="disclaimer-box">
+    <div class="disclaimer-icon">⚠️</div>
+    <h2>Before you continue</h2>
+    <p>RBXL Skin Gallery is a community space for sharing Roblox avatar skins to use in videos and content creation.</p>
+    <ul>
+      <li>Skins shared here must <strong>not</strong> be used in 18+, sexual, or otherwise inappropriate content.</li>
+      <li>This is not affiliated with or endorsed by Roblox Corporation.</li>
+      <li>Misuse of submitted skins is the sole responsibility of the user.</li>
+    </ul>
+    <button class="btn btn-primary btn-full" onclick="acceptDisclaimer()">I Understand & Agree</button>
+  </div>
+</div>
 
 <header class="header">
   <div class="logo">
@@ -777,6 +831,7 @@
     <button class="tab-btn" onclick="showTab('submit')"><span class="tab-icon">📤</span> Submit</button>
     <button class="tab-btn" onclick="showTab('mine')"><span class="tab-icon">👤</span> Mine</button>
     <button class="tab-btn" onclick="showTab('admin')"><span class="tab-icon">🛡️</span> Admin</button>
+    <button class="tab-btn" onclick="showTab('tickets')"><span class="tab-icon">🎫</span> Help</button>
   </nav>
 
   <!-- ── Persistent Search Bar ── -->
@@ -896,6 +951,26 @@
           <button class="btn btn-primary btn-full" onclick="adminLogin()">Login</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ── TICKETS / HELP ── -->
+  <div class="panel" id="panel-tickets">
+    <div class="form-card" style="margin-bottom:16px">
+      <div class="form-title">🎫 Contact Support</div>
+      <div class="form-group">
+        <label class="form-label">Subject</label>
+        <input class="form-input" id="ticket-subject" placeholder="Briefly describe your issue" maxlength="150">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Message</label>
+        <textarea class="form-input" id="ticket-message" rows="4" placeholder="Describe your issue in detail..." maxlength="2000"></textarea>
+      </div>
+      <button class="btn btn-primary btn-full" id="ticket-submit-btn" onclick="submitTicket()">📨 Submit Ticket</button>
+    </div>
+    <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:var(--muted)">YOUR TICKETS</div>
+    <div id="my-tickets-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
     </div>
   </div>
 </div>
@@ -1189,6 +1264,10 @@
     else if (action === 'feature') adminToggleFeatured(id);
     else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
     else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
+    else if (action === 'adminview') setAdminView(btn.dataset.view);
+    else if (action === 'deletephoto') adminDeletePhoto(id);
+    else if (action === 'ticketreply') adminReplyTicket(id);
+    else if (action === 'ticketclose') adminCloseTicket(id);
   });
 
   // ── Photos ───────────────────────────────────────────────────
@@ -1506,6 +1585,8 @@
     await refreshAdmin();
   }
 
+  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos'
+
   async function refreshAdmin() {
     const [skins, stats, pending] = await Promise.all([
       api('/api/admin/skins', { headers: { 'x-admin-pw': adminPw } }),
@@ -1517,6 +1598,11 @@
       stats || {},
       Array.isArray(pending) ? pending : []
     );
+  }
+
+  function setAdminView(view) {
+    adminView = view;
+    refreshAdmin();
   }
 
   async function renderAdminPanel(skins, stats, pendingPhotos) {
@@ -1585,6 +1671,65 @@
         }).join('') + '</div>';
     }
 
+    // View switcher tabs
+    html += '<div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap">' +
+      '<button class="filter-pill' + (adminView==='skins'?' active':'') + '" data-action="adminview" data-view="skins">🎮 Skins</button>' +
+      '<button class="filter-pill' + (adminView==='photos'?' active':'') + '" data-action="adminview" data-view="photos">📸 Manage Photos</button>' +
+      '<button class="filter-pill' + (adminView==='tickets'?' active':'') + '" data-action="adminview" data-view="tickets">🎫 Tickets (' + (stats.openTickets||0) + ')</button>' +
+      '</div>';
+
+    if (adminView === 'tickets') {
+      const tickets = await api('/api/admin/tickets', { headers: { 'x-admin-pw': adminPw } });
+      if (!Array.isArray(tickets) || !tickets.length) {
+        html += '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets.</div></div>';
+      } else {
+        html += tickets.map(function(t) {
+          const replyBox = t.status !== 'closed' ? '<div style="margin-top:8px;display:flex;gap:6px">' +
+            '<input class="form-input" id="reply-input-' + t.id + '" placeholder="Type a reply..." style="flex:1">' +
+            '<button class="btn btn-primary btn-sm" data-action="ticketreply" data-id="' + t.id + '">Send</button>' +
+            '<button class="btn btn-ghost btn-sm" data-action="ticketclose" data-id="' + t.id + '">Close</button>' +
+            '</div>' : '';
+          const replyShown = t.reply ? '<div class="ticket-reply">💬 ' + h(t.reply) + '</div>' : '';
+          return '<div class="ticket-item">' +
+            '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span><span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
+            '<div class="ticket-message">' + h(t.message) + '</div>' +
+            replyShown + replyBox +
+            '<div class="ticket-date">' + new Date(t.createdAt).toLocaleDateString('en-GB') + '</div>' +
+            '</div>';
+        }).join('');
+      }
+      el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'photos') {
+      const approved = await api('/api/admin/photos/approved', { headers: { 'x-admin-pw': adminPw } });
+      const approvedList = Array.isArray(approved) ? approved : [];
+      if (!approvedList.length) {
+        html += '<div class="empty"><div class="empty-icon">📸</div><div class="empty-text">No approved photos yet.</div></div>';
+      } else {
+        const blobs = {};
+        await Promise.all(approvedList.map(async function(ph) {
+          try {
+            const r = await fetch('/api/photos/' + ph.id + '/image');
+            if (r.ok) { const blob = await r.blob(); blobs[ph.id] = URL.createObjectURL(blob); }
+          } catch(e) {}
+        }));
+        html += '<div style="display:flex;flex-wrap:wrap;gap:8px">' + approvedList.map(function(ph) {
+          const skinObj = skins.find(function(s){return s.id===ph.skinId;});
+          const skinName = skinObj ? skinObj.username : 'Unknown';
+          const imgSrc = blobs[ph.id] || '';
+          return '<div style="position:relative;width:90px">' +
+            (imgSrc ? '<img src="' + imgSrc + '" style="width:90px;height:90px;object-fit:cover;border-radius:8px;cursor:pointer" data-action="lightbox" data-url="' + imgSrc + '" data-name="' + skinName + '">' : '<div style="width:90px;height:90px;background:var(--surface2);border-radius:8px"></div>') +
+            '<div style="font-size:10px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + h(skinName) + '</div>' +
+            '<button class="btn btn-danger btn-sm" style="width:100%;margin-top:3px;justify-content:center" data-action="deletephoto" data-id="' + ph.id + '">🗑️ Remove</button>' +
+            '</div>';
+        }).join('') + '</div>';
+      }
+      el.innerHTML = html;
+      return;
+    }
+
     html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS</div>' +
       '<div class="admin-grid">' +
       skins.map(function(s) {
@@ -1632,6 +1777,31 @@
     await refreshAdmin();
   }
 
+  async function adminDeletePhoto(id) {
+    if (!confirm('Remove this photo permanently?')) return;
+    const data = await api('/api/admin/photos/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Photo removed', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminReplyTicket(id) {
+    const input = document.getElementById('reply-input-' + id);
+    const reply = input ? input.value.trim() : '';
+    if (!reply) { showToast('❌ Type a reply first', 'error'); return; }
+    const data = await api('/api/admin/tickets/' + id + '/reply', { method: 'POST', headers: { 'x-admin-pw': adminPw }, body: JSON.stringify({ reply }) });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Reply sent', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminCloseTicket(id) {
+    const data = await api('/api/admin/tickets/' + id + '/close', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Ticket closed', 'success');
+    await refreshAdmin();
+  }
+
   // ── Toast ────────────────────────────────────────────────────
   let toastTimer = null;
   function showToast(msg, type) {
@@ -1642,7 +1812,57 @@
     toastTimer = setTimeout(function() { t.classList.remove('visible'); }, 2800);
   }
 
+  // ── Disclaimer ───────────────────────────────────────────────
+  function checkDisclaimer() {
+    const accepted = localStorage.getItem('rbxl_disclaimer_accepted');
+    if (!accepted) {
+      document.getElementById('disclaimer-overlay').classList.add('open');
+    }
+  }
+  function acceptDisclaimer() {
+    localStorage.setItem('rbxl_disclaimer_accepted', 'true');
+    document.getElementById('disclaimer-overlay').classList.remove('open');
+  }
+
+  // ── Tickets ──────────────────────────────────────────────────
+  async function submitTicket() {
+    const subject = document.getElementById('ticket-subject').value.trim();
+    const message = document.getElementById('ticket-message').value.trim();
+    if (!subject) { showToast('❌ Enter a subject', 'error'); return; }
+    if (!message) { showToast('❌ Enter a message', 'error'); return; }
+    const btn = document.getElementById('ticket-submit-btn');
+    btn.disabled = true; btn.textContent = 'Sending...';
+    const data = await api('/api/tickets', { method: 'POST', body: JSON.stringify({ subject, message }) });
+    btn.disabled = false; btn.innerHTML = '📨 Submit Ticket';
+    if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed to submit'), 'error'); return; }
+    showToast('✅ Ticket submitted!', 'success');
+    document.getElementById('ticket-subject').value = '';
+    document.getElementById('ticket-message').value = '';
+    loadMyTickets();
+  }
+
+  async function loadMyTickets() {
+    const el = document.getElementById('my-tickets-content');
+    el.innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
+    const data = await api('/api/tickets/mine');
+    if (!Array.isArray(data) || !data.length) {
+      el.innerHTML = '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets yet.</div></div>';
+      return;
+    }
+    el.innerHTML = data.map(function(t) {
+      const replyHtml = t.reply ? '<div class="ticket-reply">💬 ' + h(t.reply) + '</div>' : '';
+      return '<div class="ticket-item">' +
+        '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span>' +
+        '<span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
+        '<div class="ticket-message">' + h(t.message) + '</div>' +
+        replyHtml +
+        '<div class="ticket-date">' + new Date(t.createdAt).toLocaleDateString('en-GB') + '</div>' +
+        '</div>';
+    }).join('');
+  }
+
   // ── Init ─────────────────────────────────────────────────────
+  checkDisclaimer();
   initTheme();
   loadStats();
   const urlParams = new URLSearchParams(location.search);
