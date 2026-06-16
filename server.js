@@ -388,13 +388,20 @@ const photoSchema = new mongoose.Schema({
 const Photo = mongoose.model('Photo', photoSchema);
 
 // ─── Ticket Schema ───────────────────────────────────────────
+const ticketMessageSchema = new mongoose.Schema({
+  from:      { type: String, enum: ['user','admin'], required: true },
+  text:      { type: String, required: true },
+  createdAt: { type: String, default: () => new Date().toISOString() }
+}, { _id: false });
+
 const ticketSchema = new mongoose.Schema({
   id:         { type: String, required: true, unique: true },
   sessionId:  { type: String, required: true },
   subject:    { type: String, required: true },
-  message:    { type: String, required: true },
+  message:    { type: String, required: true }, // original first message (kept for compat)
   status:     { type: String, enum: ['open','answered','closed'], default: 'open' },
-  reply:      { type: String, default: '' },
+  reply:      { type: String, default: '' }, // last admin reply (kept for compat)
+  messages:   { type: [ticketMessageSchema], default: [] },
   createdAt:  { type: String, default: () => new Date().toISOString() },
   updatedAt:  { type: String, default: () => new Date().toISOString() }
 });
@@ -406,14 +413,31 @@ app.post('/api/tickets', async (req, res) => {
   const sid = getSession(req, res);
   const { subject, message } = req.body;
   if (!subject?.trim() || !message?.trim()) return res.status(400).json({ error: 'Subject and message required' });
+  const msgText = message.trim().slice(0, 2000);
   const ticket = new Ticket({
     id: generateId(),
     sessionId: sid,
     subject: subject.trim().slice(0, 150),
-    message: message.trim().slice(0, 2000),
+    message: msgText,
+    messages: [{ from: 'user', text: msgText }]
   });
   await ticket.save();
   res.status(201).json({ success: true, id: ticket.id });
+});
+
+// ─── User: add a follow-up message to own ticket ─────────────
+app.post('/api/tickets/:id/message', async (req, res) => {
+  const sid = getSession(req, res);
+  const { text } = req.body;
+  if (!text?.trim()) return res.status(400).json({ error: 'Message required' });
+  const ticket = await Ticket.findOne({ id: req.params.id, sessionId: sid });
+  if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+  if (ticket.status === 'closed') return res.status(400).json({ error: 'Ticket is closed' });
+  ticket.messages.push({ from: 'user', text: text.trim().slice(0, 2000) });
+  ticket.status = 'open'; // reopen if user replies
+  ticket.updatedAt = new Date().toISOString();
+  await ticket.save();
+  res.json({ success: true });
 });
 
 // GET /api/tickets/mine — get own tickets
@@ -574,7 +598,9 @@ app.post('/api/admin/tickets/:id/reply', adminAuth, async (req, res) => {
   if (!reply?.trim()) return res.status(400).json({ error: 'Reply required' });
   const ticket = await Ticket.findOne({ id: req.params.id });
   if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
-  ticket.reply = reply.trim();
+  const replyText = reply.trim();
+  ticket.messages.push({ from: 'admin', text: replyText });
+  ticket.reply = replyText;
   ticket.status = 'answered';
   ticket.updatedAt = new Date().toISOString();
   await ticket.save();
