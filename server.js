@@ -387,6 +387,42 @@ const photoSchema = new mongoose.Schema({
 });
 const Photo = mongoose.model('Photo', photoSchema);
 
+// ─── Ticket Schema ───────────────────────────────────────────
+const ticketSchema = new mongoose.Schema({
+  id:         { type: String, required: true, unique: true },
+  sessionId:  { type: String, required: true },
+  subject:    { type: String, required: true },
+  message:    { type: String, required: true },
+  status:     { type: String, enum: ['open','answered','closed'], default: 'open' },
+  reply:      { type: String, default: '' },
+  createdAt:  { type: String, default: () => new Date().toISOString() },
+  updatedAt:  { type: String, default: () => new Date().toISOString() }
+});
+const Ticket = mongoose.model('Ticket', ticketSchema);
+
+// ─── Ticket API ──────────────────────────────────────────────
+// POST /api/tickets — create a new support ticket
+app.post('/api/tickets', async (req, res) => {
+  const sid = getSession(req, res);
+  const { subject, message } = req.body;
+  if (!subject?.trim() || !message?.trim()) return res.status(400).json({ error: 'Subject and message required' });
+  const ticket = new Ticket({
+    id: generateId(),
+    sessionId: sid,
+    subject: subject.trim().slice(0, 150),
+    message: message.trim().slice(0, 2000),
+  });
+  await ticket.save();
+  res.status(201).json({ success: true, id: ticket.id });
+});
+
+// GET /api/tickets/mine — get own tickets
+app.get('/api/tickets/mine', async (req, res) => {
+  const sid = getSession(req, res);
+  const tickets = await Ticket.find({ sessionId: sid }).sort({ createdAt: -1 }).lean();
+  res.json(tickets);
+});
+
 // ─── Photo API ────────────────────────────────────────────────
 // GET /api/skins/:id/photos — get approved photos for a skin
 app.get('/api/skins/:id/photos', async (req, res) => {
@@ -479,7 +515,8 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
   }
   const totalPhotos = await Photo.countDocuments({ approved: true });
   const pendingPhotos = await Photo.countDocuments({ pending: true });
-  res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, totalPhotos, pendingPhotos, days });
+  const openTickets = await Ticket.countDocuments({ status: 'open' });
+  res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, totalPhotos, pendingPhotos, openTickets, days });
 });
 
 // ─── Admin: Get all skins ────────────────────────────────────
@@ -510,6 +547,48 @@ app.delete('/api/admin/skins/:id', adminAuth, async (req, res) => {
 app.get('/api/admin/photos', adminAuth, async (req, res) => {
   const photos = await Photo.find({ pending: true }, '-imageData').lean();
   res.json(photos);
+});
+
+// ─── Admin: Get all approved photos (for management) ─────────
+app.get('/api/admin/photos/approved', adminAuth, async (req, res) => {
+  const photos = await Photo.find({ approved: true }, '-imageData').lean();
+  res.json(photos);
+});
+
+// ─── Admin: Delete any photo (approved or pending) ───────────
+app.delete('/api/admin/photos/:id', adminAuth, async (req, res) => {
+  const result = await Photo.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Photo not found' });
+  res.json({ success: true });
+});
+
+// ─── Admin: Get all tickets ───────────────────────────────────
+app.get('/api/admin/tickets', adminAuth, async (req, res) => {
+  const tickets = await Ticket.find().sort({ createdAt: -1 }).lean();
+  res.json(tickets);
+});
+
+// ─── Admin: Reply to ticket ────────────────────────────────────
+app.post('/api/admin/tickets/:id/reply', adminAuth, async (req, res) => {
+  const { reply } = req.body;
+  if (!reply?.trim()) return res.status(400).json({ error: 'Reply required' });
+  const ticket = await Ticket.findOne({ id: req.params.id });
+  if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+  ticket.reply = reply.trim();
+  ticket.status = 'answered';
+  ticket.updatedAt = new Date().toISOString();
+  await ticket.save();
+  res.json({ success: true });
+});
+
+// ─── Admin: Close ticket ───────────────────────────────────────
+app.post('/api/admin/tickets/:id/close', adminAuth, async (req, res) => {
+  const ticket = await Ticket.findOne({ id: req.params.id });
+  if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+  ticket.status = 'closed';
+  ticket.updatedAt = new Date().toISOString();
+  await ticket.save();
+  res.json({ success: true });
 });
 
 // ─── Admin: Preview pending photo ────────────────────────────
