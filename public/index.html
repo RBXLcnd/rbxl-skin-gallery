@@ -769,6 +769,17 @@
     .ticket-reply { background: var(--surface2); border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px 10px; font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
     .ticket-date { font-size: 11px; color: var(--hint); }
 
+    /* ── Chat bubbles ── */
+    .chat-thread { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; max-height: 320px; overflow-y: auto; padding: 4px 2px; }
+    .chat-bubble { max-width: 80%; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.4; white-space: pre-wrap; }
+    .chat-bubble.user { align-self: flex-end; background: var(--accent); color: white; border-radius: 12px 12px 2px 12px; }
+    .chat-bubble.admin { align-self: flex-start; background: var(--surface2); border: 1px solid var(--border); border-radius: 12px 12px 12px 2px; }
+    .chat-bubble-time { font-size: 10px; opacity: 0.6; margin-top: 3px; }
+    .chat-input-row { display: flex; gap: 6px; margin-top: 8px; }
+    .ticket-card { cursor: pointer; transition: border-color 0.15s; }
+    .ticket-card:hover { border-color: var(--border2); }
+    .ticket-detail-back { margin-bottom: 12px; }
+
     /* ── Responsive ── */
     @media (max-width: 500px) {
       .header-stats { display: none; }
@@ -1269,6 +1280,10 @@
     else if (action === 'deletephoto') adminDeletePhoto(id);
     else if (action === 'ticketreply') adminReplyTicket(id);
     else if (action === 'ticketclose') adminCloseTicket(id);
+    else if (action === 'openticket') openTicketChat(id);
+    else if (action === 'backtotickets') renderTicketList();
+    else if (action === 'adminopenticket') adminOpenTicketChat(id);
+    else if (action === 'adminbacktotickets') refreshAdmin();
   });
 
   // ── Photos ───────────────────────────────────────────────────
@@ -1587,6 +1602,13 @@
   }
 
   let adminView = 'skins'; // 'skins' | 'tickets' | 'photos'
+  let adminTicketsCache = [];
+  let adminOpenTicketId = null;
+
+  function adminOpenTicketChat(id) {
+    adminOpenTicketId = id;
+    refreshAdmin();
+  }
 
   async function refreshAdmin() {
     const [skins, stats, pending] = await Promise.all([
@@ -1603,6 +1625,7 @@
 
   function setAdminView(view) {
     adminView = view;
+    adminOpenTicketId = null;
     refreshAdmin();
   }
 
@@ -1681,21 +1704,38 @@
 
     if (adminView === 'tickets') {
       const tickets = await api('/api/admin/tickets', { headers: { 'x-admin-pw': adminPw } });
-      if (!Array.isArray(tickets) || !tickets.length) {
+      adminTicketsCache = Array.isArray(tickets) ? tickets : [];
+
+      if (adminOpenTicketId) {
+        const t = adminTicketsCache.find(function(x) { return x.id === adminOpenTicketId; });
+        if (t) {
+          const msgs = t.messages && t.messages.length ? t.messages : [{ from: 'user', text: t.message, createdAt: t.createdAt }];
+          const bubbles = msgs.map(function(m) {
+            const time = new Date(m.createdAt).toLocaleString('en-GB', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+            return '<div class="chat-bubble ' + (m.from === 'admin' ? 'user' : 'admin') + '">' + h(m.text) + '<div class="chat-bubble-time">' + (m.from === 'admin' ? 'You · ' : 'User · ') + time + '</div></div>';
+          }).join('');
+          const inputRow = t.status !== 'closed'
+            ? '<div class="chat-input-row"><input class="form-input" id="admin-reply-input" placeholder="Type a reply..." style="flex:1">' +
+              '<button class="btn btn-primary" data-action="ticketreply" data-id="' + t.id + '">Send</button></div>' +
+              '<button class="btn btn-ghost btn-sm" style="margin-top:8px" data-action="ticketclose" data-id="' + t.id + '">Close ticket</button>'
+            : '<div style="text-align:center;font-size:12px;color:var(--muted);margin-top:8px">Closed</div>';
+          html += '<button class="btn btn-ghost btn-sm ticket-detail-back" data-action="adminbacktotickets">← Back to tickets</button>' +
+            '<div class="ticket-item">' +
+            '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span><span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
+            '<div class="chat-thread">' + bubbles + '</div>' +
+            inputRow +
+            '</div>';
+        }
+      } else if (!adminTicketsCache.length) {
         html += '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets.</div></div>';
       } else {
-        html += tickets.map(function(t) {
-          const replyBox = t.status !== 'closed' ? '<div style="margin-top:8px;display:flex;gap:6px">' +
-            '<input class="form-input" id="reply-input-' + t.id + '" placeholder="Type a reply..." style="flex:1">' +
-            '<button class="btn btn-primary btn-sm" data-action="ticketreply" data-id="' + t.id + '">Send</button>' +
-            '<button class="btn btn-ghost btn-sm" data-action="ticketclose" data-id="' + t.id + '">Close</button>' +
-            '</div>' : '';
-          const replyShown = t.reply ? '<div class="ticket-reply">💬 ' + h(t.reply) + '</div>' : '';
-          return '<div class="ticket-item">' +
+        html += adminTicketsCache.map(function(t) {
+          const lastMsg = t.messages && t.messages.length ? t.messages[t.messages.length - 1] : null;
+          const preview = lastMsg ? lastMsg.text.slice(0, 60) : t.message.slice(0, 60);
+          return '<div class="ticket-item ticket-card" data-action="adminopenticket" data-id="' + t.id + '">' +
             '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span><span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
-            '<div class="ticket-message">' + h(t.message) + '</div>' +
-            replyShown + replyBox +
-            '<div class="ticket-date">' + new Date(t.createdAt).toLocaleDateString('en-GB') + '</div>' +
+            '<div class="ticket-message">' + h(preview) + (preview.length >= 60 ? '...' : '') + '</div>' +
+            '<div class="ticket-date">' + new Date(t.updatedAt || t.createdAt).toLocaleDateString('en-GB') + '</div>' +
             '</div>';
         }).join('');
       }
@@ -1787,12 +1827,12 @@
   }
 
   async function adminReplyTicket(id) {
-    const input = document.getElementById('reply-input-' + id);
+    const input = document.getElementById('admin-reply-input');
     const reply = input ? input.value.trim() : '';
     if (!reply) { showToast('❌ Type a reply first', 'error'); return; }
     const data = await api('/api/admin/tickets/' + id + '/reply', { method: 'POST', headers: { 'x-admin-pw': adminPw }, body: JSON.stringify({ reply }) });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    showToast('✅ Reply sent', 'success');
+    adminOpenTicketId = id; // stay in chat view
     await refreshAdmin();
   }
 
@@ -1800,6 +1840,7 @@
     const data = await api('/api/admin/tickets/' + id + '/close', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Ticket closed', 'success');
+    adminOpenTicketId = null;
     await refreshAdmin();
   }
 
@@ -1815,17 +1856,16 @@
 
   // ── Disclaimer ───────────────────────────────────────────────
   function checkDisclaimer() {
-    const accepted = localStorage.getItem('rbxl_disclaimer_accepted');
-    if (!accepted) {
-      document.getElementById('disclaimer-overlay').classList.add('open');
-    }
+    document.getElementById('disclaimer-overlay').classList.add('open');
   }
   function acceptDisclaimer() {
-    localStorage.setItem('rbxl_disclaimer_accepted', 'true');
     document.getElementById('disclaimer-overlay').classList.remove('open');
   }
 
   // ── Tickets ──────────────────────────────────────────────────
+  let myTicketsCache = [];
+  let openTicketId = null;
+
   async function submitTicket() {
     const subject = document.getElementById('ticket-subject').value.trim();
     const message = document.getElementById('ticket-message').value.trim();
@@ -1843,23 +1883,68 @@
   }
 
   async function loadMyTickets() {
+    openTicketId = null;
     const el = document.getElementById('my-tickets-content');
     el.innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     const data = await api('/api/tickets/mine');
-    if (!Array.isArray(data) || !data.length) {
+    myTicketsCache = Array.isArray(data) ? data : [];
+    renderTicketList();
+  }
+
+  function renderTicketList() {
+    const el = document.getElementById('my-tickets-content');
+    if (!myTicketsCache.length) {
       el.innerHTML = '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets yet.</div></div>';
       return;
     }
-    el.innerHTML = data.map(function(t) {
-      const replyHtml = t.reply ? '<div class="ticket-reply">💬 ' + h(t.reply) + '</div>' : '';
-      return '<div class="ticket-item">' +
+    el.innerHTML = myTicketsCache.map(function(t) {
+      const lastMsg = t.messages && t.messages.length ? t.messages[t.messages.length - 1] : null;
+      const preview = lastMsg ? (lastMsg.from === 'admin' ? '💬 ' : '') + lastMsg.text.slice(0, 60) : t.message.slice(0, 60);
+      return '<div class="ticket-item ticket-card" data-action="openticket" data-id="' + t.id + '">' +
         '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span>' +
         '<span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
-        '<div class="ticket-message">' + h(t.message) + '</div>' +
-        replyHtml +
-        '<div class="ticket-date">' + new Date(t.createdAt).toLocaleDateString('en-GB') + '</div>' +
+        '<div class="ticket-message">' + h(preview) + (preview.length >= 60 ? '...' : '') + '</div>' +
+        '<div class="ticket-date">' + new Date(t.updatedAt || t.createdAt).toLocaleDateString('en-GB') + '</div>' +
         '</div>';
     }).join('');
+  }
+
+  function openTicketChat(id) {
+    openTicketId = id;
+    renderTicketChat();
+  }
+
+  function renderTicketChat() {
+    const t = myTicketsCache.find(function(x) { return x.id === openTicketId; });
+    const el = document.getElementById('my-tickets-content');
+    if (!t) { renderTicketList(); return; }
+    const msgs = t.messages && t.messages.length ? t.messages : [{ from: 'user', text: t.message, createdAt: t.createdAt }];
+    const bubbles = msgs.map(function(m) {
+      const time = new Date(m.createdAt).toLocaleString('en-GB', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+      return '<div class="chat-bubble ' + m.from + '">' + h(m.text) + '<div class="chat-bubble-time">' + (m.from === 'admin' ? 'Support · ' : '') + time + '</div></div>';
+    }).join('');
+    const inputRow = t.status !== 'closed'
+      ? '<div class="chat-input-row"><input class="form-input" id="ticket-followup-input" placeholder="Type a message..." style="flex:1" onkeydown="if(event.key===\'Enter\')sendTicketFollowup()">' +
+        '<button class="btn btn-primary" onclick="sendTicketFollowup()">Send</button></div>'
+      : '<div style="text-align:center;font-size:12px;color:var(--muted);margin-top:8px">This ticket is closed.</div>';
+    el.innerHTML = '<button class="btn btn-ghost btn-sm ticket-detail-back" data-action="backtotickets">← Back to tickets</button>' +
+      '<div class="ticket-item">' +
+      '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span><span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
+      '<div class="chat-thread">' + bubbles + '</div>' +
+      inputRow +
+      '</div>';
+  }
+
+  async function sendTicketFollowup() {
+    const input = document.getElementById('ticket-followup-input');
+    const text = input ? input.value.trim() : '';
+    if (!text || !openTicketId) return;
+    const data = await api('/api/tickets/' + openTicketId + '/message', { method: 'POST', body: JSON.stringify({ text }) });
+    if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
+    // Refresh tickets and re-render chat
+    const fresh = await api('/api/tickets/mine');
+    myTicketsCache = Array.isArray(fresh) ? fresh : myTicketsCache;
+    renderTicketChat();
   }
 
   // ── Init ─────────────────────────────────────────────────────
