@@ -795,9 +795,9 @@
   <div class="disclaimer-box">
     <div class="disclaimer-icon">⚠️</div>
     <h2>Before you continue</h2>
-    <p>RBXL Skin Gallery is a community space for sharing Roblox avatar skins to use in videos and content creation.</p>
+    <p>RBXL Skin Gallery is a community space for sharing Roblox avatar skins to use in 18+ content.</p>
     <ul>
-      <li>Skins shared here must <strong>not</strong> be used in 18+, sexual, or otherwise inappropriate content.</li>
+      <li>By Agreeing this you <strong>confirm</strong> that you are 18 or more.</li>
       <li>This is not affiliated with or endorsed by Roblox Corporation.</li>
       <li>Misuse of submitted skins is the sole responsibility of the user.</li>
     </ul>
@@ -1678,12 +1678,17 @@
         pendingPhotos.map(function(ph) {
           const skinObj = skins.find(function(s){return s.id===ph.skinId;});
           const skinUsername = skinObj ? skinObj.username : 'Unknown skin';
+          const skinAvatarUrl = skinObj ? skinObj.avatarUrl : null;
           const blobUrl = photoBlobs[ph.id];
+          const avatarHtml = skinAvatarUrl
+            ? '<img src="' + skinAvatarUrl + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;cursor:pointer;flex-shrink:0;border:1px solid var(--border)" data-action="lightbox" data-url="' + skinAvatarUrl + '" data-name="' + skinUsername + ' (Roblox avatar)" onerror="imgErr(this)">'
+            : '<div style="width:64px;height:64px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:20px">🎮</div>';
           const imgHtml = blobUrl
-            ? '<img src="' + blobUrl + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;cursor:pointer;flex-shrink:0" data-action="lightbox" data-url="' + blobUrl + '" data-name="' + skinUsername + '">'
+            ? '<img src="' + blobUrl + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;cursor:pointer;flex-shrink:0" data-action="lightbox" data-url="' + blobUrl + '" data-name="' + skinUsername + ' (submitted photo)">'
             : '<div style="width:64px;height:64px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:22px">⚠️</div>';
           return '<div class="pending-photo-item">' +
-            imgHtml +
+            '<div style="display:flex;flex-direction:column;align-items:center;gap:2px;flex-shrink:0">' + avatarHtml + '<span style="font-size:9px;color:var(--muted)">Avatar</span></div>' +
+            '<div style="display:flex;flex-direction:column;align-items:center;gap:2px;flex-shrink:0">' + imgHtml + '<span style="font-size:9px;color:var(--muted)">Submitted</span></div>' +
             '<div style="flex:1;min-width:0">' +
               '<div style="font-size:12px;font-weight:500">' + skinUsername + '</div>' +
               '<div style="font-size:11px;color:var(--muted)">' + new Date(ph.createdAt).toLocaleDateString('en-GB') + '</div>' +
@@ -1892,6 +1897,7 @@
   }
 
   function renderTicketList() {
+    stopTicketPolling();
     const el = document.getElementById('my-tickets-content');
     if (!myTicketsCache.length) {
       el.innerHTML = '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets yet.</div></div>';
@@ -1909,9 +1915,13 @@
     }).join('');
   }
 
-  function openTicketChat(id) {
+  async function openTicketChat(id) {
     openTicketId = id;
+    // Refresh ticket data to get latest admin replies
+    const fresh = await api('/api/tickets/mine');
+    if (Array.isArray(fresh)) myTicketsCache = fresh;
     renderTicketChat();
+    startTicketPolling();
   }
 
   function renderTicketChat() {
@@ -1930,9 +1940,28 @@
     el.innerHTML = '<button class="btn btn-ghost btn-sm ticket-detail-back" data-action="backtotickets">← Back to tickets</button>' +
       '<div class="ticket-item">' +
       '<div class="ticket-header"><span class="ticket-subject">' + h(t.subject) + '</span><span class="ticket-status ' + t.status + '">' + t.status + '</span></div>' +
-      '<div class="chat-thread">' + bubbles + '</div>' +
+      '<div class="chat-thread" id="chat-thread-scroll">' + bubbles + '</div>' +
       inputRow +
       '</div>';
+    // Scroll to bottom
+    const threadEl = document.getElementById('chat-thread-scroll');
+    if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
+  }
+
+  let ticketPollInterval = null;
+  function startTicketPolling() {
+    stopTicketPolling();
+    ticketPollInterval = setInterval(async function() {
+      if (!openTicketId) { stopTicketPolling(); return; }
+      const fresh = await api('/api/tickets/mine');
+      if (Array.isArray(fresh)) {
+        myTicketsCache = fresh;
+        renderTicketChat();
+      }
+    }, 5000);
+  }
+  function stopTicketPolling() {
+    if (ticketPollInterval) { clearInterval(ticketPollInterval); ticketPollInterval = null; }
   }
 
   async function sendTicketFollowup() {
