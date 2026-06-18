@@ -800,6 +800,58 @@
     }
     .page-layout .container { margin: 0 auto; flex: 1; min-width: 0; max-width: 900px; }
 
+    /* ── Invite system ── */
+    .invite-lock-box {
+      text-align: center;
+      padding: 2rem 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+    }
+    .invite-lock-icon { font-size: 44px; margin-bottom: 12px; }
+    .invite-lock-box h3 { font-family: 'Syne', sans-serif; font-size: 17px; margin-bottom: 8px; }
+    .invite-lock-box p { font-size: 13px; color: var(--muted); margin-bottom: 1.25rem; line-height: 1.5; }
+    .invite-code-display {
+      background: var(--surface2);
+      border: 1px dashed var(--border2);
+      border-radius: 10px;
+      padding: 14px;
+      font-family: monospace;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      color: var(--accent);
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    .invite-stat { font-size: 12px; color: var(--muted); margin-bottom: 1rem; }
+    .invite-redeem-row { display: flex; gap: 8px; margin-top: 1rem; }
+
+    /* ── Media gallery ── */
+    .media-grid { display: flex; flex-direction: column; gap: 10px; }
+    .media-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    .media-video { width: 100%; max-height: 400px; display: block; background: #000; }
+    .media-item-body { padding: 12px 14px; }
+    .media-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+    .media-meta { font-size: 11px; color: var(--muted); }
+    .media-preview-badge {
+      display: inline-block; font-size: 10px; font-weight: 600;
+      background: rgba(255,200,0,0.15); color: #ffc800;
+      border-radius: 20px; padding: 2px 8px; margin-bottom: 6px;
+    }
+    .media-locked-row {
+      display: flex; align-items: center; gap: 10px;
+      padding: 14px;
+      background: var(--surface2);
+      opacity: 0.6;
+    }
+    .media-locked-icon { font-size: 22px; }
+
     /* ── Responsive ── */
     @media (max-width: 500px) {
       .header-stats { display: none; }
@@ -873,6 +925,7 @@
     <button class="tab-btn active" onclick="showTab('browse')"><span class="tab-icon">🔍</span> Browse</button>
     <button class="tab-btn" onclick="showTab('top')"><span class="tab-icon">🏆</span> Top 10</button>
     <button class="tab-btn" onclick="showTab('favourites')"><span class="tab-icon">⭐</span> Favs</button>
+    <button class="tab-btn" onclick="showTab('media')"><span class="tab-icon">🎬</span> Files &amp; Videos</button>
     <button class="tab-btn" onclick="showTab('submit')"><span class="tab-icon">📤</span> Submit</button>
     <button class="tab-btn" onclick="showTab('mine')"><span class="tab-icon">👤</span> Mine</button>
     <button class="tab-btn" onclick="showTab('admin')"><span class="tab-icon">🛡️</span> Admin</button>
@@ -972,6 +1025,13 @@
   <!-- ── FAVOURITES ── -->
   <div class="panel" id="panel-favourites">
     <div id="favs-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── FILES & VIDEOS ── -->
+  <div class="panel" id="panel-media">
+    <div id="media-content">
       <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
     </div>
   </div>
@@ -1166,7 +1226,7 @@
   }
 
   // ── Tabs ─────────────────────────────────────────────────────
-  const MAIN_TABS = ['browse','top','favourites','submit','mine','admin'];
+  const MAIN_TABS = ['browse','top','favourites','media','submit','mine','admin'];
   function showTab(name) {
     document.querySelectorAll('.tab-btn').forEach(function(b, i) {
       b.classList.toggle('active', MAIN_TABS[i] === name);
@@ -1178,6 +1238,7 @@
     if (name === 'browse' && pool.length === 0) loadSkins();
     if (name === 'top') loadTop('any');
     if (name === 'favourites') loadFavourites();
+    if (name === 'media') loadMediaTab();
     if (name === 'mine') loadMine();
     if (name === 'admin' && adminPw) refreshAdmin();
     if (name === 'tickets') loadMyTickets();
@@ -1329,6 +1390,9 @@
     else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
     else if (action === 'adminview') setAdminView(btn.dataset.view);
     else if (action === 'deletephoto') adminDeletePhoto(id);
+    else if (action === 'uploadmedia') adminUploadMedia();
+    else if (action === 'mediapreview') adminTogglePreview(id);
+    else if (action === 'mediadelete') adminDeleteMedia(id, btn.dataset.name);
     else if (action === 'ticketreply') adminReplyTicket(id);
     else if (action === 'ticketclose') adminCloseTicket(id);
     else if (action === 'openticket') openTicketChat(id);
@@ -1756,7 +1820,41 @@
       '<button class="filter-pill' + (adminView==='skins'?' active':'') + '" data-action="adminview" data-view="skins">🎮 Skins</button>' +
       '<button class="filter-pill' + (adminView==='photos'?' active':'') + '" data-action="adminview" data-view="photos">📸 Manage Photos</button>' +
       '<button class="filter-pill' + (adminView==='tickets'?' active':'') + '" data-action="adminview" data-view="tickets">🎫 Tickets (' + (stats.openTickets||0) + ')</button>' +
+      '<button class="filter-pill' + (adminView==='media'?' active':'') + '" data-action="adminview" data-view="media">🎬 Files &amp; Videos</button>' +
       '</div>';
+
+    if (adminView === 'media') {
+      const mediaList = await api('/api/admin/media', { headers: { 'x-admin-pw': adminPw } });
+      const list = Array.isArray(mediaList) ? mediaList : [];
+
+      html += '<div class="form-card" style="margin-bottom:14px">' +
+        '<div class="form-title">📤 Upload Video or File</div>' +
+        '<div class="form-group"><label class="form-label">Title</label><input class="form-input" id="media-title-input" placeholder="e.g. Tutorial Part 1"></div>' +
+        '<div class="form-group"><label class="form-label">Type</label><select class="form-select" id="media-type-input"><option value="video">🎬 Video</option><option value="file">📄 File</option></select></div>' +
+        '<div class="form-group"><label class="form-label">External URL (recommended for videos &gt;10MB — e.g. YouTube unlisted link, Google Drive direct link)</label><input class="form-input" id="media-url-input" placeholder="https://..."></div>' +
+        '<div class="form-group"><label class="form-label">Or upload a small file directly (max ~30MB)</label><input type="file" id="media-file-input" class="form-input"></div>' +
+        '<label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-bottom:10px"><input type="checkbox" id="media-preview-input"> Mark as public preview (visible to everyone)</label>' +
+        '<button class="btn btn-primary btn-full" id="media-upload-btn" data-action="uploadmedia">📤 Upload</button>' +
+        '</div>';
+
+      if (!list.length) {
+        html += '<div class="empty"><div class="empty-icon">🎬</div><div class="empty-text">No media uploaded yet.</div></div>';
+      } else {
+        html += '<div class="admin-grid">' + list.map(function(m) {
+          const sizeKb = m.size ? Math.round(m.size / 1024) + ' KB' : (m.externalUrl ? 'External link' : '');
+          return '<div class="admin-item ' + (m.isPreview ? 'featured-item' : '') + '">' +
+            '<div style="width:40px;height:40px;border-radius:8px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">' + (m.type === 'video' ? '🎬' : '📄') + '</div>' +
+            '<div class="admin-info"><div class="admin-name">' + h(m.title) + (m.isPreview ? ' ⭐' : '') + '</div>' +
+            '<div class="admin-sub">' + m.type + ' · ' + sizeKb + '</div></div>' +
+            '<div class="admin-actions">' +
+            '<button class="btn btn-star btn-sm ' + (m.isPreview ? 'active' : '') + '" data-action="mediapreview" data-id="' + m.id + '">⭐</button>' +
+            '<button class="btn btn-danger btn-sm" data-action="mediadelete" data-id="' + m.id + '" data-name="' + h(m.title) + '">🗑️</button>' +
+            '</div></div>';
+        }).join('') + '</div>';
+      }
+      el.innerHTML = html;
+      return;
+    }
 
     if (adminView === 'tickets') {
       const tickets = await api('/api/admin/tickets', { headers: { 'x-admin-pw': adminPw } });
@@ -1879,6 +1977,61 @@
     const data = await api('/api/admin/photos/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Photo removed', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminUploadMedia() {
+    const title = document.getElementById('media-title-input').value.trim();
+    const type = document.getElementById('media-type-input').value;
+    const externalUrl = document.getElementById('media-url-input').value.trim();
+    const fileInput = document.getElementById('media-file-input');
+    const isPreview = document.getElementById('media-preview-input').checked;
+    const file = fileInput.files[0];
+
+    if (!title) { showToast('❌ Enter a title', 'error'); return; }
+    if (!externalUrl && !file) { showToast('❌ Provide a URL or choose a file', 'error'); return; }
+
+    const btn = document.getElementById('media-upload-btn');
+    btn.disabled = true; btn.textContent = 'Uploading...';
+
+    function finish(fileData, mimeType) {
+      api('/api/admin/media', {
+        method: 'POST',
+        headers: { 'x-admin-pw': adminPw },
+        body: JSON.stringify({ title, type, mimeType: mimeType || '', fileData: fileData || '', externalUrl: externalUrl || '', isPreview })
+      }).then(function(data) {
+        btn.disabled = false; btn.textContent = '📤 Upload';
+        if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Upload failed'), 'error'); return; }
+        showToast('✅ Uploaded!', 'success');
+        refreshAdmin();
+      });
+    }
+
+    if (file) {
+      if (file.size > 30 * 1024 * 1024) { showToast('❌ File too large (max 30MB) — use External URL instead', 'error'); btn.disabled = false; btn.textContent = '📤 Upload'; return; }
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const base64 = e.target.result.split(',')[1];
+        finish(base64, file.type);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      finish(null, null);
+    }
+  }
+
+  async function adminTogglePreview(id) {
+    const data = await api('/api/admin/media/' + id + '/preview', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
+    showToast(data.isPreview ? '⭐ Marked as preview' : '✖️ Removed from preview', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminDeleteMedia(id, name) {
+    if (!confirm('Delete "' + name + '" permanently?')) return;
+    const data = await api('/api/admin/media/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
+    showToast('🗑️ Deleted', 'success');
     await refreshAdmin();
   }
 
@@ -2027,10 +2180,118 @@
     renderTicketChat();
   }
 
+  // ── Files & Videos / Invite System ────────────────────────────
+  let myInviteCode = null;
+  let isUnlocked = false;
+
+  async function loadMediaTab() {
+    const el = document.getElementById('media-content');
+    el.innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
+
+    const status = await api('/api/invite/status');
+    if (!status || status.error) { el.innerHTML = '<div class="empty">Failed to load.</div>'; return; }
+    myInviteCode = status.inviteCode;
+    isUnlocked = status.unlocked;
+
+    const mediaRes = await api('/api/media');
+    const items = (mediaRes && Array.isArray(mediaRes.items)) ? mediaRes.items : [];
+
+    let html = '';
+
+    if (!isUnlocked) {
+      html += '<div class="invite-lock-box">' +
+        '<div class="invite-lock-icon">🔒</div>' +
+        '<h3>Unlock Files &amp; Videos</h3>' +
+        '<p>Invite a friend using your link, or redeem someone else\'s invite code, to unlock full access to all videos and files.</p>' +
+        '<div class="invite-code-display">' + h(myInviteCode || '------') + '</div>' +
+        '<div class="invite-stat">Share this code, or send your invite link below</div>' +
+        '<button class="btn btn-primary btn-full" onclick="copyInviteLink()">🔗 Copy Invite Link</button>' +
+        '<div class="invite-redeem-row">' +
+        '<input class="form-input" id="redeem-code-input" placeholder="Have a code? Enter it here" style="flex:1;text-transform:uppercase">' +
+        '<button class="btn btn-ghost" onclick="redeemInviteCode()">Redeem</button>' +
+        '</div>' +
+        '</div>';
+    } else {
+      html += '<div style="background:rgba(87,242,135,0.1);border:1px solid rgba(87,242,135,0.25);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:var(--like)">✅ Unlocked — you have full access</div>';
+    }
+
+    const previews = items.filter(function(m) { return m.isPreview; });
+    const full = items.filter(function(m) { return !m.isPreview; });
+
+    if (!isUnlocked) {
+      if (previews.length) {
+        html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin:14px 0 8px;color:var(--muted)">PREVIEW</div>';
+        html += '<div class="media-grid">' + previews.map(renderMediaItem).join('') + '</div>';
+      }
+      if (full.length) {
+        html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin:14px 0 8px;color:var(--muted)">LOCKED CONTENT (' + full.length + ')</div>';
+        html += '<div class="media-grid">' + full.map(function() {
+          return '<div class="media-item"><div class="media-locked-row"><span class="media-locked-icon">🔒</span><span style="font-size:13px;color:var(--muted)">Invite someone to unlock this</span></div></div>';
+        }).join('') + '</div>';
+      }
+    } else {
+      if (!items.length) {
+        html += '<div class="empty"><div class="empty-icon">🎬</div><div class="empty-text">No files or videos yet.</div></div>';
+      } else {
+        html += '<div class="media-grid">' + items.map(renderMediaItem).join('') + '</div>';
+      }
+    }
+
+    el.innerHTML = html;
+  }
+
+  function renderMediaItem(m) {
+    const date = new Date(m.createdAt).toLocaleDateString('en-GB');
+    const previewBadge = m.isPreview ? '<span class="media-preview-badge">⭐ Preview</span>' : '';
+    if (m.type === 'video') {
+      return '<div class="media-item">' +
+        '<video class="media-video" controls preload="metadata" src="/api/media/' + m.id + '/content"></video>' +
+        '<div class="media-item-body">' + previewBadge +
+        '<div class="media-title">' + h(m.title) + '</div>' +
+        '<div class="media-meta">' + date + '</div>' +
+        '</div></div>';
+    }
+    return '<div class="media-item">' +
+      '<div class="media-item-body">' + previewBadge +
+      '<div class="media-title">📄 ' + h(m.title) + '</div>' +
+      '<div class="media-meta">' + date + '</div>' +
+      '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="/api/media/' + m.id + '/content" download>⬇️ Download</a>' +
+      '</div></div>';
+  }
+
+  function copyInviteLink() {
+    if (!myInviteCode) return;
+    const url = location.origin + '/?invite=' + myInviteCode;
+    navigator.clipboard.writeText(url)
+      .then(function() { showToast('🔗 Invite link copied!', 'success'); })
+      .catch(function() { showToast('Code: ' + myInviteCode, ''); });
+  }
+
+  async function redeemInviteCode() {
+    const input = document.getElementById('redeem-code-input');
+    const code = input ? input.value.trim() : '';
+    if (!code) { showToast('❌ Enter a code', 'error'); return; }
+    const data = await api('/api/invite/redeem', { method: 'POST', body: JSON.stringify({ code }) });
+    if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
+    showToast('🎉 Unlocked! Enjoy the content', 'success');
+    loadMediaTab();
+  }
+
+  async function autoRedeemFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const invite = params.get('invite');
+    if (!invite) return;
+    const data = await api('/api/invite/redeem', { method: 'POST', body: JSON.stringify({ code: invite }) });
+    if (data && !data.error) {
+      showToast('🎉 Invite accepted! Files & Videos unlocked', 'success');
+    }
+  }
+
   // ── Init ─────────────────────────────────────────────────────
   checkDisclaimer();
   initTheme();
   loadStats();
+  autoRedeemFromUrl();
   const urlParams = new URLSearchParams(location.search);
   const sharedSkin = urlParams.get('skin');
   if (sharedSkin) {
