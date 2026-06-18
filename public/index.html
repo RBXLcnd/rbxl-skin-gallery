@@ -126,7 +126,7 @@
 
     /* ── Layout ── */
     .container {
-      max-width: 700px;
+      max-width: 900px;
       margin: 0 auto;
       padding: 1.5rem 1rem;
     }
@@ -783,11 +783,11 @@
     /* ── Sidebar ads (160x600) ── */
     .page-layout {
       display: flex;
-      justify-content: center;
-      gap: 60px;
+      justify-content: space-between;
       align-items: flex-start;
-      max-width: 1280px;
+      max-width: 1600px;
       margin: 0 auto;
+      padding: 0 12px;
     }
     .sidebar-ad {
       width: 160px;
@@ -795,10 +795,10 @@
       position: sticky;
       top: 70px;
     }
-    @media (max-width: 1200px) {
+    @media (max-width: 1300px) {
       .sidebar-ad { display: none; }
     }
-    .page-layout .container { margin: 0; flex: 1; min-width: 0; max-width: 700px; }
+    .page-layout .container { margin: 0 auto; flex: 1; min-width: 0; max-width: 900px; }
 
     /* ── Responsive ── */
     @media (max-width: 500px) {
