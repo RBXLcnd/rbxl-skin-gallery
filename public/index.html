@@ -2202,7 +2202,7 @@
       html += '<div class="invite-lock-box">' +
         '<div class="invite-lock-icon">🔒</div>' +
         '<h3>Unlock Files &amp; Videos</h3>' +
-        '<p>Invite a friend using your link, or redeem someone else\'s invite code, to unlock full access to all videos and files.</p>' +
+        '<p>Share your invite link — when a friend redeems it, <strong>you</strong> get full access to all videos and files. Redeeming someone else\'s code does not unlock content for you.</p>' +
         '<div class="invite-code-display">' + h(myInviteCode || '------') + '</div>' +
         '<div class="invite-stat">Share this code, or send your invite link below</div>' +
         '<button class="btn btn-primary btn-full" onclick="copyInviteLink()">🔗 Copy Invite Link</button>' +
@@ -2243,6 +2243,18 @@
   function renderMediaItem(m) {
     const date = new Date(m.createdAt).toLocaleDateString('en-GB');
     const previewBadge = m.isPreview ? '<span class="media-preview-badge">⭐ Preview</span>' : '';
+
+    // Items with an external link (no uploaded file) always open the link in a new tab.
+    if (m.externalUrl) {
+      const icon = m.type === 'video' ? '🎬' : '📄';
+      return '<div class="media-item">' +
+        '<div class="media-item-body">' + previewBadge +
+        '<div class="media-title">' + icon + ' ' + h(m.title) + '</div>' +
+        '<div class="media-meta">' + date + '</div>' +
+        '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + h(m.externalUrl) + '" target="_blank" rel="noopener noreferrer">⬇️ Download</a>' +
+        '</div></div>';
+    }
+
     if (m.type === 'video') {
       return '<div class="media-item">' +
         '<video class="media-video" controls preload="metadata" src="/api/media/' + m.id + '/content"></video>' +
@@ -2273,7 +2285,7 @@
     if (!code) { showToast('❌ Enter a code', 'error'); return; }
     const data = await api('/api/invite/redeem', { method: 'POST', body: JSON.stringify({ code }) });
     if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
-    showToast('🎉 Unlocked! Enjoy the content', 'success');
+    showToast('✅ Code redeemed! The person who invited you just got unlocked', 'success');
     loadMediaTab();
   }
 
@@ -2283,7 +2295,7 @@
     if (!invite) return;
     const data = await api('/api/invite/redeem', { method: 'POST', body: JSON.stringify({ code: invite }) });
     if (data && !data.error) {
-      showToast('🎉 Invite accepted! Files & Videos unlocked', 'success');
+      showToast('✅ Invite code applied — the person who invited you got unlocked', 'success');
     }
   }
 
