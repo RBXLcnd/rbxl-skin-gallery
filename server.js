@@ -551,18 +551,19 @@ app.post('/api/invite/redeem', async (req, res) => {
   if (!user) {
     user = new User({ sessionId: sid, inviteCode: generateInviteCode() });
   }
-  if (user.unlocked) return res.status(400).json({ error: 'You already have access' });
+  if (user.invitedBy) return res.status(400).json({ error: 'You already redeemed an invite code' });
 
-  user.unlocked = true;
+  // The redeemer does NOT get unlocked just for using a code.
+  // Only the inviter gets unlocked (and their count incremented).
   user.invitedBy = inviter.sessionId;
   await user.save();
 
-  // Unlock the inviter too + increment their count
+  // Unlock the inviter + increment their count
   inviter.unlocked = true;
   inviter.invitedCount = (inviter.invitedCount || 0) + 1;
   await inviter.save();
 
-  res.json({ success: true, unlocked: true });
+  res.json({ success: true, unlocked: user.unlocked });
 });
 
 // ─── Media API (Files & Videos) ────────────────────────────────
