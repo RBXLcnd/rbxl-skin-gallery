@@ -11,7 +11,7 @@ const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ─── Schemas ──────────────────────────────────────────────────
@@ -30,10 +30,28 @@ const skinSchema = new mongoose.Schema({
 const Skin = mongoose.model('Skin', skinSchema);
 
 const userSchema = new mongoose.Schema({
-  sessionId:  { type: String, required: true, unique: true },
-  favourites: { type: [String], default: [] },
+  sessionId:    { type: String, required: true, unique: true },
+  favourites:   { type: [String], default: [] },
+  inviteCode:   { type: String, unique: true, sparse: true }, // this user's own invite code
+  invitedBy:    { type: String, default: null }, // sessionId of whoever invited them
+  unlocked:     { type: Boolean, default: false }, // has full access to Files & Videos
+  invitedCount: { type: Number, default: 0 }, // how many people this user invited
 }, { strict: true });
 const User = mongoose.model('User', userSchema);
+
+// ─── Media Schema (videos & files) ────────────────────────────
+const mediaSchema = new mongoose.Schema({
+  id:          { type: String, required: true, unique: true },
+  title:       { type: String, required: true },
+  type:        { type: String, enum: ['video','file'], required: true },
+  mimeType:    { type: String, default: '' },
+  fileData:    { type: String, default: '' }, // base64 for small files
+  externalUrl: { type: String, default: '' }, // for large videos hosted elsewhere
+  isPreview:   { type: Boolean, default: false }, // visible to non-unlocked users
+  size:        { type: Number, default: 0 },
+  createdAt:   { type: String, default: () => new Date().toISOString() }
+});
+const Media = mongoose.model('Media', mediaSchema);
 
 // ─── Session middleware ────────────────────────────────────────
 // Gives every browser a unique session ID via cookie
@@ -495,6 +513,91 @@ app.post('/api/skins/:id/photos', async (req, res) => {
   res.status(201).json({ success: true, message: 'Photo submitted for approval!' });
 });
 
+// ─── Invite System ──────────────────────────────────────────
+function generateInviteCode() {
+  return Math.random().toString(36).slice(2, 8).toUpperCase();
+}
+
+// GET /api/invite/status — get own invite code, unlock status, and invited count
+app.get('/api/invite/status', async (req, res) => {
+  const sid = getSession(req, res);
+  let user = await User.findOne({ sessionId: sid });
+  if (!user) {
+    user = new User({ sessionId: sid, inviteCode: generateInviteCode() });
+    await user.save();
+  } else if (!user.inviteCode) {
+    user.inviteCode = generateInviteCode();
+    await user.save();
+  }
+  res.json({
+    inviteCode: user.inviteCode,
+    unlocked: user.unlocked,
+    invitedCount: user.invitedCount,
+    invitedBy: user.invitedBy
+  });
+});
+
+// POST /api/invite/redeem — redeem someone else's invite code
+app.post('/api/invite/redeem', async (req, res) => {
+  const sid = getSession(req, res);
+  const { code } = req.body;
+  if (!code?.trim()) return res.status(400).json({ error: 'Invite code required' });
+
+  const inviter = await User.findOne({ inviteCode: code.trim().toUpperCase() });
+  if (!inviter) return res.status(404).json({ error: 'Invalid invite code' });
+  if (inviter.sessionId === sid) return res.status(400).json({ error: "You can't use your own invite code" });
+
+  let user = await User.findOne({ sessionId: sid });
+  if (!user) {
+    user = new User({ sessionId: sid, inviteCode: generateInviteCode() });
+  }
+  if (user.unlocked) return res.status(400).json({ error: 'You already have access' });
+
+  user.unlocked = true;
+  user.invitedBy = inviter.sessionId;
+  await user.save();
+
+  // Unlock the inviter too + increment their count
+  inviter.unlocked = true;
+  inviter.invitedCount = (inviter.invitedCount || 0) + 1;
+  await inviter.save();
+
+  res.json({ success: true, unlocked: true });
+});
+
+// ─── Media API (Files & Videos) ────────────────────────────────
+// GET /api/media — list media. Unlocked users see everything, others see only previews
+app.get('/api/media', async (req, res) => {
+  const sid = getSession(req, res);
+  const user = await User.findOne({ sessionId: sid }).lean();
+  const unlocked = user ? user.unlocked : false;
+
+  const filter = unlocked ? {} : { isPreview: true };
+  const items = await Media.find(filter, '-fileData').sort({ createdAt: -1 }).lean();
+  res.json({ unlocked, items });
+});
+
+// GET /api/media/:id/content — stream file/video content
+app.get('/api/media/:id/content', async (req, res) => {
+  const sid = getSession(req, res);
+  const user = await User.findOne({ sessionId: sid }).lean();
+  const unlocked = user ? user.unlocked : false;
+
+  const item = await Media.findOne({ id: req.params.id }).lean();
+  if (!item) return res.status(404).send('Not found');
+  if (!unlocked && !item.isPreview) return res.status(403).send('Locked');
+
+  if (item.externalUrl) return res.redirect(item.externalUrl);
+  if (!item.fileData) return res.status(404).send('No content');
+
+  const buf = Buffer.from(item.fileData, 'base64');
+  res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
+  if (item.type === 'file') {
+    res.setHeader('Content-Disposition', 'attachment; filename="' + item.title.replace(/[^a-z0-9.\-_]/gi, '_') + '"');
+  }
+  res.send(buf);
+});
+
 // ─── Admin middleware ────────────────────────────────────────
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
 
@@ -539,7 +642,7 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
   }
   const totalPhotos = await Photo.countDocuments({ approved: true });
   const pendingPhotos = await Photo.countDocuments({ pending: true });
-  const openTickets = await Ticket.countDocuments({ status: 'open' });
+  const openTickets = await Ticket.countDocuments({ status: { $ne: 'closed' } });
   res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, totalPhotos, pendingPhotos, openTickets, days });
 });
 
@@ -641,6 +744,48 @@ app.post('/api/admin/photos/:id/approve', adminAuth, async (req, res) => {
 app.post('/api/admin/photos/:id/reject', adminAuth, async (req, res) => {
   const result = await Photo.deleteOne({ id: req.params.id });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Photo not found' });
+  res.json({ success: true });
+});
+
+// ─── Admin: Upload media (video or file) ─────────────────────
+app.post('/api/admin/media', adminAuth, async (req, res) => {
+  const { title, type, mimeType, fileData, externalUrl } = req.body;
+  if (!title?.trim()) return res.status(400).json({ error: 'Title required' });
+  if (!['video','file'].includes(type)) return res.status(400).json({ error: 'Invalid type' });
+  if (!fileData && !externalUrl) return res.status(400).json({ error: 'Provide fileData or externalUrl' });
+
+  const item = new Media({
+    id: generateId(),
+    title: title.trim().slice(0, 150),
+    type,
+    mimeType: mimeType || '',
+    fileData: fileData || '',
+    externalUrl: externalUrl || '',
+    size: fileData ? Buffer.byteLength(fileData, 'base64') : 0,
+  });
+  await item.save();
+  res.status(201).json({ success: true, id: item.id });
+});
+
+// ─── Admin: List all media ────────────────────────────────────
+app.get('/api/admin/media', adminAuth, async (req, res) => {
+  const items = await Media.find({}, '-fileData').sort({ createdAt: -1 }).lean();
+  res.json(items);
+});
+
+// ─── Admin: Toggle preview flag (only one can be preview at a time per type, but allow multiple) ──
+app.post('/api/admin/media/:id/preview', adminAuth, async (req, res) => {
+  const item = await Media.findOne({ id: req.params.id });
+  if (!item) return res.status(404).json({ error: 'Not found' });
+  item.isPreview = !item.isPreview;
+  await item.save();
+  res.json({ isPreview: item.isPreview });
+});
+
+// ─── Admin: Delete media ──────────────────────────────────────
+app.delete('/api/admin/media/:id', adminAuth, async (req, res) => {
+  const result = await Media.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
   res.json({ success: true });
 });
 
