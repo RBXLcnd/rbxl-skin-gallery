@@ -2335,7 +2335,19 @@
   function renderMediaItem(m) {
     const date = new Date(m.createdAt).toLocaleDateString('en-GB');
     const previewBadge = m.isPreview ? '<span class="media-preview-badge">⭐ Preview</span>' : '';
+
     if (m.type === 'video') {
+      // External link (Google Drive, YouTube, etc) — show Open button, no embedded player
+      if (m.externalUrl) {
+        return '<div class="media-item">' +
+          '<div class="media-item-body">' + previewBadge +
+          '<div style="font-size:32px;margin-bottom:8px">🎬</div>' +
+          '<div class="media-title">' + h(m.title) + '</div>' +
+          '<div class="media-meta">' + date + '</div>' +
+          '<a class="btn btn-primary btn-sm" style="margin-top:10px;display:inline-flex" href="' + m.externalUrl + '" target="_blank" rel="noopener">▶️ Open Video</a>' +
+          '</div></div>';
+      }
+      // Uploaded file — embedded player
       return '<div class="media-item">' +
         '<video class="media-video" controls preload="metadata" src="/api/media/' + m.id + '/content"></video>' +
         '<div class="media-item-body">' + previewBadge +
@@ -2343,11 +2355,18 @@
         '<div class="media-meta">' + date + '</div>' +
         '</div></div>';
     }
+
+    // File — Download button
+    // If external URL, open in new tab; if uploaded, download
+    const fileHref = m.externalUrl ? m.externalUrl : '/api/media/' + m.id + '/content';
+    const fileBtn = m.externalUrl
+      ? '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + fileHref + '" target="_blank" rel="noopener">⬇️ Download</a>'
+      : '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + fileHref + '" download>⬇️ Download</a>';
     return '<div class="media-item">' +
       '<div class="media-item-body">' + previewBadge +
       '<div class="media-title">📄 ' + h(m.title) + '</div>' +
       '<div class="media-meta">' + date + '</div>' +
-      '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="/api/media/' + m.id + '/content" download>⬇️ Download</a>' +
+      fileBtn +
       '</div></div>';
   }
 
