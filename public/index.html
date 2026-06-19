@@ -852,11 +852,96 @@
     }
     .media-locked-icon { font-size: 22px; }
 
-    /* ── Responsive ── */
-    @media (max-width: 500px) {
+    /* ── Responsive / Mobile ── */
+    @media (max-width: 600px) {
+      /* Header */
+      .header { height: 48px; padding: 0 1rem; }
       .header-stats { display: none; }
-      .logo { font-size: 16px; }
-      .skin-username { font-size: 16px; }
+      .logo { font-size: 15px; gap: 6px; }
+      .logo-icon { font-size: 17px; }
+      .theme-btn { width: 30px; height: 30px; font-size: 14px; }
+
+      /* Tabs — horizontal scroll on mobile */
+      .tabs {
+        padding: 3px;
+        gap: 2px;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        flex-wrap: nowrap;
+      }
+      .tabs::-webkit-scrollbar { display: none; }
+      .tab-btn {
+        padding: 8px 10px;
+        font-size: 11px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        gap: 4px;
+      }
+      .tab-icon { font-size: 13px; }
+
+      /* Container */
+      .container { padding: 1rem 0.75rem; }
+
+      /* Cards */
+      .skin-card-body { padding: 1rem; }
+      .skin-avatar { width: 58px; height: 58px; }
+      .skin-avatar-placeholder { width: 58px; height: 58px; font-size: 22px; }
+      .skin-header { gap: 10px; }
+      .skin-username { font-size: 15px; }
+      .skin-date { font-size: 10px; }
+      .skin-desc { font-size: 13px; padding: 8px 10px; }
+
+      /* Action buttons — bigger touch targets */
+      .skin-actions { gap: 6px; flex-wrap: wrap; }
+      .btn { padding: 8px 12px; font-size: 12px; min-height: 36px; }
+
+      /* Nav row */
+      .nav-btn { padding: 8px 16px; font-size: 14px; }
+      .nav-counter { font-size: 12px; }
+
+      /* Filters */
+      .filter-bar { gap: 6px; }
+      .filter-select { font-size: 12px; padding: 7px 26px 7px 9px; }
+
+      /* Top list */
+      .rank-item { padding: 8px 10px; gap: 8px; }
+      .rank-avatar { width: 36px; height: 36px; }
+      .rank-name { font-size: 13px; }
+      .rank-score { font-size: 11px; }
+
+      /* Forms */
+      .form-card { padding: 1rem; }
+      .form-input { font-size: 14px; padding: 9px 10px; }
+
+      /* My skins */
+      .my-item { padding: 8px 10px; gap: 8px; }
+      .my-avatar { width: 36px; height: 36px; }
+      .my-name { font-size: 13px; }
+
+      /* Admin */
+      .admin-item { padding: 8px 10px; gap: 8px; }
+      .admin-avatar { width: 36px; height: 36px; }
+      .admin-name { font-size: 12px; }
+
+      /* Tickets */
+      .ticket-item { padding: 10px 12px; }
+      .chat-bubble { max-width: 90%; font-size: 12px; }
+
+      /* Disclamer */
+      .disclaimer-box { padding: 1.25rem; }
+      .disclaimer-icon { font-size: 34px; }
+
+      /* Score */
+      .skin-score { flex-direction: column; gap: 2px; font-size: 12px; }
+
+      /* Photos */
+      .photo-thumb { width: 60px; height: 60px; }
+      .photo-upload-btn { width: 60px; height: 60px; }
+
+      /* Modals */
+      .modal { padding: 1.25rem; }
+      .modal h3 { font-size: 15px; }
     }
   </style>
 </head>
@@ -1507,13 +1592,20 @@
   }
 
   // ── Copy ─────────────────────────────────────────────────────
+  var copyLock = {};
   function copyAndTrack(id, username) {
+    if (copyLock[id]) return;
+    copyLock[id] = true;
+    setTimeout(function() { delete copyLock[id]; }, 2000);
     navigator.clipboard.writeText(username)
       .then(function() { showToast('📋 "' + username + '" copied!', 'success'); })
       .catch(function() { showToast('Username: ' + username, ''); });
     api('/api/skins/' + id + '/copy', { method: 'POST' }).then(function() {
-      const idx = pool.findIndex(function(p) { return p.id === id; });
-      if (idx >= 0) { pool[idx].copies = (pool[idx].copies || 0) + 1; renderCurrent(); }
+      // Update count in pool silently without re-rendering
+      [pool, searchPool].forEach(function(arr) {
+        var idx = arr.findIndex(function(p) { return p.id === id; });
+        if (idx >= 0) arr[idx].copies = (arr[idx].copies || 0) + 1;
+      });
     });
   }
 
@@ -2202,7 +2294,7 @@
       html += '<div class="invite-lock-box">' +
         '<div class="invite-lock-icon">🔒</div>' +
         '<h3>Unlock Files &amp; Videos</h3>' +
-        '<p>Share your invite link — when a friend redeems it, <strong>you</strong> get full access to all videos and files. Redeeming someone else\'s code does not unlock content for you.</p>' +
+        '<p>Share your invite link with a friend. When they open it (or enter your code), <strong>you</strong> get unlocked — not them. To unlock your own access, ask someone who already has access to share their link or code with you.</p>' +
         '<div class="invite-code-display">' + h(myInviteCode || '------') + '</div>' +
         '<div class="invite-stat">Share this code, or send your invite link below</div>' +
         '<button class="btn btn-primary btn-full" onclick="copyInviteLink()">🔗 Copy Invite Link</button>' +
@@ -2243,18 +2335,6 @@
   function renderMediaItem(m) {
     const date = new Date(m.createdAt).toLocaleDateString('en-GB');
     const previewBadge = m.isPreview ? '<span class="media-preview-badge">⭐ Preview</span>' : '';
-
-    // Items with an external link (no uploaded file) always open the link in a new tab.
-    if (m.externalUrl) {
-      const icon = m.type === 'video' ? '🎬' : '📄';
-      return '<div class="media-item">' +
-        '<div class="media-item-body">' + previewBadge +
-        '<div class="media-title">' + icon + ' ' + h(m.title) + '</div>' +
-        '<div class="media-meta">' + date + '</div>' +
-        '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + h(m.externalUrl) + '" target="_blank" rel="noopener noreferrer">⬇️ Download</a>' +
-        '</div></div>';
-    }
-
     if (m.type === 'video') {
       return '<div class="media-item">' +
         '<video class="media-video" controls preload="metadata" src="/api/media/' + m.id + '/content"></video>' +
@@ -2285,7 +2365,7 @@
     if (!code) { showToast('❌ Enter a code', 'error'); return; }
     const data = await api('/api/invite/redeem', { method: 'POST', body: JSON.stringify({ code }) });
     if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
-    showToast('✅ Code redeemed! The person who invited you just got unlocked', 'success');
+    showToast('✅ Code accepted! That person now has access', 'success');
     loadMediaTab();
   }
 
@@ -2295,7 +2375,7 @@
     if (!invite) return;
     const data = await api('/api/invite/redeem', { method: 'POST', body: JSON.stringify({ code: invite }) });
     if (data && !data.error) {
-      showToast('✅ Invite code applied — the person who invited you got unlocked', 'success');
+      showToast('✅ Invite link used — the inviter now has access!', 'success');
     }
   }
 
