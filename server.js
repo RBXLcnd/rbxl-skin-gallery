@@ -253,13 +253,21 @@ app.get('/api/skins/favourites', async (req, res) => {
 });
 
 // ─── API: Search ─────────────────────────────────────────────
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 app.get('/api/skins/search', async (req, res) => {
   const sid = getSession(req, res);
   const q = (req.query.q || '').trim();
   if (!q) return res.json([]);
-  const skins = await Skin.find({ username: { $regex: q, $options: 'i' } }).lean();
-  const favs = await getUserFavourites(sid);
-  res.json(skins.map(s => publicSkin(s, sid, favs)));
+  try {
+    const skins = await Skin.find({ username: { $regex: escapeRegex(q), $options: 'i' } }).lean();
+    const favs = await getUserFavourites(sid);
+    res.json(skins.map(s => publicSkin(s, sid, favs)));
+  } catch (err) {
+    console.error('Search error:', err);
+    res.status(500).json({ error: 'Search failed' });
+  }
 });
 
 // ─── API: Browse ─────────────────────────────────────────────
@@ -662,6 +670,25 @@ app.post('/api/admin/skins/:id/feature', adminAuth, async (req, res) => {
   skin.featured = !skin.featured;
   await skin.save();
   res.json({ featured: skin.featured });
+});
+
+// ─── Admin: Edit any skin (username, gender, description) ───
+app.patch('/api/admin/skins/:id', adminAuth, async (req, res) => {
+  const skin = await Skin.findOne({ id: req.params.id });
+  if (!skin) return res.status(404).json({ error: 'Skin not found' });
+  const { username, gender, description } = req.body;
+  if (username !== undefined) {
+    if (!username.trim()) return res.status(400).json({ error: 'Username cannot be empty' });
+    skin.username = username.trim().slice(0, 20);
+  }
+  if (gender !== undefined) {
+    skin.gender = normalizeGender(gender);
+  }
+  if (description !== undefined) {
+    skin.description = description.trim().slice(0, 500) || '.';
+  }
+  await skin.save();
+  res.json({ success: true, username: skin.username, gender: skin.gender, description: skin.description });
 });
 
 // ─── Admin: Delete any skin ──────────────────────────────────
