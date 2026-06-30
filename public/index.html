@@ -1192,6 +1192,34 @@
   </div>
 </div>
 
+<!-- Admin Edit Skin Modal -->
+<div class="modal-overlay" id="admin-edit-overlay">
+  <div class="modal">
+    <h3>🛡️ Edit Skin</h3>
+    <p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Update this skin's details</p>
+    <div class="form-group">
+      <label class="form-label">Username</label>
+      <input class="form-input" id="admin-edit-username" maxlength="20" style="margin-bottom:10px">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Gender</label>
+      <select class="form-select" id="admin-edit-gender" style="margin-bottom:10px">
+        <option value="female">♀️ Female</option>
+        <option value="male">♂️ Male</option>
+        <option value="other">🌈 Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Description</label>
+      <textarea class="form-input" id="admin-edit-desc-input" rows="3" maxlength="500" style="margin-bottom:12px"></textarea>
+    </div>
+    <div class="modal-btns">
+      <button class="btn btn-primary" onclick="confirmAdminEdit()">Save</button>
+      <button class="btn btn-ghost" onclick="closeAdminEditModal()">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- Share Modal -->
 <div class="modal-overlay" id="share-overlay">
   <div class="modal">
@@ -1263,6 +1291,7 @@
   let searchTimer = null;
   let pendingDeleteId = null;
   let searchPool = [];
+  let searchRequestId = 0;
   let adminPw = null;
   let uploadSkinId = null;
   let uploadFileData = null;
@@ -1437,37 +1466,26 @@
 
   // ── Event delegation — attach once per container ──────────────
   function attachCardEvents(container, skinData, context) {
-    // Clone node to wipe any previously attached listeners before adding new one
-    const fresh = container.cloneNode(true);
-    container.parentNode.replaceChild(fresh, container);
-    fresh.addEventListener('click', function(e) {
+    container.addEventListener('click', function(e) {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
-      e.stopPropagation();
-      // Prevent double-click: disable button immediately
-      if (btn.disabled) return;
-      btn.disabled = true;
       const action = btn.dataset.action;
       const id = btn.dataset.id;
       if (action === 'like') vote(id, 'like', btn.dataset.context);
       else if (action === 'dislike') vote(id, 'dislike', btn.dataset.context);
       else if (action === 'fav') toggleFav(id, btn.dataset.context);
-      else {
-        btn.disabled = false;
-        if (action === 'copy') copyAndTrack(id, btn.dataset.username);
-        else if (action === 'share') openShare(id, btn.dataset.username);
-        else if (action === 'edit') openEdit(id, btn.dataset.desc);
-        else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
-        else if (action === 'addphoto') openPhotoUpload(id);
-      }
+      else if (action === 'copy') copyAndTrack(id, btn.dataset.username);
+      else if (action === 'share') openShare(id, btn.dataset.username);
+      else if (action === 'edit') openEdit(id, btn.dataset.desc);
+      else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
+      else if (action === 'addphoto') openPhotoUpload(id);
     });
-    return fresh;
   }
 
   // For multi-card renders (search, favourites, mine)
   function renderCards(container, skins, context) {
     container.innerHTML = skins.map(function(p) { return buildSkinCard(p, context); }).join('');
-    var activeContainer = attachCardEvents(container, null, context);
+    attachCardEvents(container, null, context);
     skins.forEach(function(p) { loadPhotosForSkin(p.id); });
   }
 
@@ -1482,6 +1500,7 @@
     else if (action === 'approve') adminApprovePhoto(id);
     else if (action === 'reject') adminRejectPhoto(id);
     else if (action === 'feature') adminToggleFeatured(id);
+    else if (action === 'adminedit') openAdminEdit(id, btn.dataset.username, btn.dataset.gender, btn.dataset.desc);
     else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
     else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
     else if (action === 'adminview') setAdminView(btn.dataset.view);
@@ -1577,43 +1596,29 @@
   });
 
   // ── Vote ─────────────────────────────────────────────────────
-  var voteLock = {};
   async function vote(id, type, context) {
-    if (voteLock[id]) return;
-    voteLock[id] = true;
-    try {
-      const data = await api('/api/skins/' + id + '/vote', { method: 'POST', body: JSON.stringify({ type: type }) });
-      if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-      const idx = pool.findIndex(function(p) { return p.id === id; });
-      if (idx >= 0) pool[idx] = data;
-      if (context === 'browse') renderCurrent();
-      else if (context === 'search') { const si = searchPool.findIndex(function(p){return p.id===id;}); if(si>=0) searchPool[si]=data; reRenderSearch(); }
-      else if (context === 'favourites') loadFavourites();
-      else if (context === 'mine') loadMine();
-      loadStats();
-    } finally {
-      voteLock[id] = false;
-    }
+    const data = await api('/api/skins/' + id + '/vote', { method: 'POST', body: JSON.stringify({ type: type }) });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    const idx = pool.findIndex(function(p) { return p.id === id; });
+    if (idx >= 0) pool[idx] = data;
+    if (context === 'browse') renderCurrent();
+    else if (context === 'search') { const si = searchPool.findIndex(function(p){return p.id===id;}); if(si>=0) searchPool[si]=data; reRenderSearch(); }
+    else if (context === 'favourites') loadFavourites();
+    else if (context === 'mine') loadMine();
+    loadStats();
   }
 
   // ── Favourite ────────────────────────────────────────────────
-  var favLock = {};
   async function toggleFav(id, context) {
-    if (favLock[id]) return;
-    favLock[id] = true;
-    try {
-      const data = await api('/api/skins/' + id + '/favourite', { method: 'POST' });
-      if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-      const idx = pool.findIndex(function(p) { return p.id === id; });
-      if (idx >= 0) pool[idx].favourited = data.favourited;
-      showToast(data.favourited ? '⭐ Added to favourites!' : '✖️ Removed', data.favourited ? 'success' : '');
-      if (context === 'browse') renderCurrent();
-      else if (context === 'search') reRenderSearch();
-      else if (context === 'favourites') loadFavourites();
-      else if (context === 'mine') loadMine();
-    } finally {
-      favLock[id] = false;
-    }
+    const data = await api('/api/skins/' + id + '/favourite', { method: 'POST' });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    const idx = pool.findIndex(function(p) { return p.id === id; });
+    if (idx >= 0) pool[idx].favourited = data.favourited;
+    showToast(data.favourited ? '⭐ Added to favourites!' : '✖️ Removed', data.favourited ? 'success' : '');
+    if (context === 'browse') renderCurrent();
+    else if (context === 'search') reRenderSearch();
+    else if (context === 'favourites') loadFavourites();
+    else if (context === 'mine') loadMine();
   }
 
   // ── Copy ─────────────────────────────────────────────────────
@@ -1666,6 +1671,33 @@
     if (idx >= 0) { pool[idx].description = desc; renderCurrent(); }
   }
 
+  // ── Admin: Edit any skin ───────────────────────────────────────
+  let adminEditId = null;
+  function openAdminEdit(id, username, gender, desc) {
+    adminEditId = id;
+    document.getElementById('admin-edit-username').value = username;
+    document.getElementById('admin-edit-gender').value = gender;
+    document.getElementById('admin-edit-desc-input').value = (desc === 'No description provided.' ? '' : desc);
+    document.getElementById('admin-edit-overlay').classList.add('open');
+  }
+  function closeAdminEditModal() { document.getElementById('admin-edit-overlay').classList.remove('open'); adminEditId = null; }
+  async function confirmAdminEdit() {
+    if (!adminEditId) return;
+    const username = document.getElementById('admin-edit-username').value.trim();
+    const gender = document.getElementById('admin-edit-gender').value;
+    const description = document.getElementById('admin-edit-desc-input').value.trim();
+    if (!username) { showToast('❌ Username cannot be empty', 'error'); return; }
+    const data = await api('/api/admin/skins/' + adminEditId, {
+      method: 'PATCH',
+      headers: { 'x-admin-pw': adminPw },
+      body: JSON.stringify({ username: username, gender: gender, description: description })
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Skin updated!', 'success');
+    closeAdminEditModal();
+    refreshAdmin();
+  }
+
   // ── Search ───────────────────────────────────────────────────
   function onSearch() {
     clearTimeout(searchTimer);
@@ -1679,7 +1711,19 @@
   }
 
   async function doSearch(q) {
-    const data = await api('/api/skins/search?q=' + encodeURIComponent(q));
+    const myRequestId = ++searchRequestId;
+    let data;
+    try {
+      data = await api('/api/skins/search?q=' + encodeURIComponent(q));
+    } catch (e) {
+      if (myRequestId !== searchRequestId) return; // a newer search started, ignore this stale result
+      document.getElementById('search-results').innerHTML =
+        '<div class="search-results-header"><span class="search-results-title">Search failed</span>' +
+        '<button class="btn btn-ghost btn-sm" onclick="clearSearch()">← Back</button></div>' +
+        '<div class="empty"><div class="empty-icon">⚠️</div><div class="empty-text">Something went wrong. Please try again.</div></div>';
+      return;
+    }
+    if (myRequestId !== searchRequestId) return; // a newer search started, ignore this stale result
     searchPool = Array.isArray(data) ? data : [];
     if (!searchPool.length) {
       document.getElementById('search-results').innerHTML =
@@ -2051,6 +2095,7 @@
           '<div class="admin-name">' + h(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
           '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
           '<div class="admin-actions">' +
+          '<button class="btn btn-ghost btn-sm" data-action="adminedit" data-id="' + s.id + '" data-username="' + h(s.username) + '" data-gender="' + s.gender + '" data-desc="' + h(s.description || '') + '" title="Edit">✏️</button>' +
           '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">⭐</button>' +
           '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
           '</div></div>';
