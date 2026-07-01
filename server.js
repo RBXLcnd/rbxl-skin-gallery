@@ -362,13 +362,19 @@ app.get('/api/skins', async (req, res) => {
 
 // ─── API: Submit ─────────────────────────────────────────────
 app.post('/api/skins', async (req, res) => {
-  const { username, gender: genderRaw, description } = req.body;
+  const { username, gender: genderRaw, description, tags } = req.body;
   if (!username?.trim()) return res.status(400).json({ error: 'Username is required' });
   if (!description?.trim()) return res.status(400).json({ error: 'Description is required' });
   const exists = await Skin.findOne({ username: { $regex: new RegExp(`^${username.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
   if (exists) return res.status(409).json({ error: 'A skin with this username already exists' });
+  let skinTags = [];
+  if (tags !== undefined) {
+    if (!Array.isArray(tags)) return res.status(400).json({ error: 'Tags must be an array' });
+    const validTags = await Tag.find({ id: { $in: tags } }, 'id').lean();
+    skinTags = validTags.map(t => t.id);
+  }
   const sid = getSession(req, res);
-  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: sid, likes: [], dislikes: [] });
+  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: sid, likes: [], dislikes: [], tags: skinTags });
   await skin.save();
   res.status(201).json(publicSkin(skin.toObject(), sid));
 });
