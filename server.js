@@ -25,9 +25,41 @@ const skinSchema = new mongoose.Schema({
   dislikes:    { type: [String], default: [] },
   createdAt:   { type: String, default: () => new Date().toISOString() },
   featured:    { type: Boolean, default: false },
-  copies:      { type: Number, default: 0 }
+  copies:      { type: Number, default: 0 },
+  tags:        { type: [String], default: [] } // tag ids
 });
 const Skin = mongoose.model('Skin', skinSchema);
+
+// ─── Tag Schema (admin-managed catalogue) ─────────────────────
+const tagSchema = new mongoose.Schema({
+  id:        { type: String, required: true, unique: true },
+  name:      { type: String, required: true, unique: true },
+  createdAt: { type: String, default: () => new Date().toISOString() }
+});
+const Tag = mongoose.model('Tag', tagSchema);
+
+// ─── Comment Schema ────────────────────────────────────────────
+const commentSchema = new mongoose.Schema({
+  id:          { type: String, required: true, unique: true },
+  skinId:      { type: String, required: true },
+  sessionId:   { type: String, required: true },
+  authorName:  { type: String, default: 'Anonymous' },
+  text:        { type: String, required: true },
+  createdAt:   { type: String, default: () => new Date().toISOString() }
+});
+const Comment = mongoose.model('Comment', commentSchema);
+
+// ─── Activity Schema (timestamped events, used for Skin of the Day/Week/Month) ──
+const activitySchema = new mongoose.Schema({
+  skinId:    { type: String, required: true },
+  type:      { type: String, enum: ['like','dislike','copy','favourite'], required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+activitySchema.index({ skinId: 1, type: 1, createdAt: 1 });
+const Activity = mongoose.model('Activity', activitySchema);
+async function logActivity(skinId, type) {
+  try { await Activity.create({ skinId, type }); } catch (e) { console.error('Activity log error:', e.message); }
+}
 
 const userSchema = new mongoose.Schema({
   sessionId:    { type: String, required: true, unique: true },
@@ -196,7 +228,8 @@ function publicSkin(skin, sid, favourites = []) {
     voted: skin.submittedBy === sid ? 'own' : skin.likes.includes(sid) ? 'like' : skin.dislikes.includes(sid) ? 'dislike' : null,
     favourited: favourites.includes(skin.id),
     featured: skin.featured || false,
-    copies: skin.copies || 0
+    copies: skin.copies || 0,
+    tags: skin.tags || []
   };
 }
 
@@ -243,6 +276,46 @@ app.get('/api/skins/top', async (req, res) => {
   res.json(skins.slice(0, 10).map(s => publicSkin(s, sid, favs)));
 });
 
+// ─── API: Skin of the Day / Week / Month ──────────────────────
+async function computeHighlight(sinceDate, sid, favs) {
+  const events = await Activity.aggregate([
+    { $match: { createdAt: { $gte: sinceDate } } },
+    { $group: {
+        _id: '$skinId',
+        likes: { $sum: { $cond: [{ $eq: ['$type', 'like'] }, 1, 0] } },
+        dislikes: { $sum: { $cond: [{ $eq: ['$type', 'dislike'] }, 1, 0] } },
+        copies: { $sum: { $cond: [{ $eq: ['$type', 'copy'] }, 1, 0] } },
+        favourites: { $sum: { $cond: [{ $eq: ['$type', 'favourite'] }, 1, 0] } }
+    } },
+  ]);
+  if (!events.length) return null;
+  events.forEach(e => {
+    // Average of: (likes - dislikes), copies, favourites — dislikes count as -1
+    e.score = (e.likes - e.dislikes + e.copies + e.favourites) / 3;
+  });
+  events.sort((a, b) => b.score - a.score);
+  const top = events[0];
+  if (top.score <= 0) return null;
+  const skin = await Skin.findOne({ id: top._id }).lean();
+  if (!skin) return null;
+  return Object.assign(publicSkin(skin, sid, favs), { highlightScore: Math.round(top.score * 100) / 100 });
+}
+
+app.get('/api/skins/highlights', async (req, res) => {
+  const sid = getSession(req, res);
+  const favs = await getUserFavourites(sid);
+  const now = Date.now();
+  const dayAgo = new Date(now - 24 * 3600 * 1000);
+  const weekAgo = new Date(now - 7 * 24 * 3600 * 1000);
+  const monthAgo = new Date(now - 30 * 24 * 3600 * 1000);
+  const [day, week, month] = await Promise.all([
+    computeHighlight(dayAgo, sid, favs),
+    computeHighlight(weekAgo, sid, favs),
+    computeHighlight(monthAgo, sid, favs)
+  ]);
+  res.json({ day, week, month });
+});
+
 // ─── API: Favourites ─────────────────────────────────────────
 app.get('/api/skins/favourites', async (req, res) => {
   const sid = getSession(req, res);
@@ -275,7 +348,10 @@ app.get('/api/skins', async (req, res) => {
   const sid = getSession(req, res);
   const gender = req.query.gender || 'any';
   const sort = req.query.sort || 'newest';
-  const filter = gender !== 'any' ? { gender } : {};
+  const tag = req.query.tag || 'any';
+  const filter = {};
+  if (gender !== 'any') filter.gender = gender;
+  if (tag !== 'any') filter.tags = tag;
   const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(sid)]);
   if (sort === 'newest') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(b.createdAt) - new Date(a.createdAt));
   else if (sort === 'oldest') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(a.createdAt) - new Date(b.createdAt));
@@ -312,17 +388,20 @@ app.post('/api/skins/:id/vote', async (req, res) => {
   const alreadyDisliked = await Skin.findOne({ id: req.params.id, dislikes: sid }).lean();
 
   let update;
+  let logType = null;
   if (type === 'like') {
     if (alreadyLiked) {
       update = { $pull: { likes: sid } };
     } else {
       update = { $addToSet: { likes: sid }, $pull: { dislikes: sid } };
+      logType = 'like';
     }
   } else {
     if (alreadyDisliked) {
       update = { $pull: { dislikes: sid } };
     } else {
       update = { $addToSet: { dislikes: sid }, $pull: { likes: sid } };
+      logType = 'dislike';
     }
   }
 
@@ -332,6 +411,7 @@ app.post('/api/skins/:id/vote', async (req, res) => {
     { new: true }
   );
   if (!skin) return res.status(404).json({ error: 'Skin not found' });
+  if (logType) await logActivity(req.params.id, logType);
   const favs = await getUserFavourites(sid);
   res.json(publicSkin(skin.toObject(), sid, favs));
 });
@@ -362,6 +442,7 @@ app.post('/api/skins/:id/favourite', async (req, res) => {
         { $addToSet: { favourites: skinId } },
         { upsert: true }
       );
+      await logActivity(skinId, 'favourite');
       return res.json({ favourited: true });
     }
   } catch (err) {
@@ -381,6 +462,7 @@ app.delete('/api/skins/:id', async (req, res) => {
 // ─── Track copy ──────────────────────────────────────────────
 app.post('/api/skins/:id/copy', async (req, res) => {
   await Skin.updateOne({ id: req.params.id }, { $inc: { copies: 1 } });
+  await logActivity(req.params.id, 'copy');
   res.json({ success: true });
 });
 
@@ -398,6 +480,55 @@ app.patch('/api/skins/:id', async (req, res) => {
   skin.description = description.trim().slice(0, 500);
   await skin.save();
   res.json({ success: true, description: skin.description });
+});
+
+// ─── API: Comments ─────────────────────────────────────────────
+function publicComment(c, sid) {
+  return {
+    id: c.id,
+    skinId: c.skinId,
+    text: c.text,
+    authorName: c.authorName,
+    createdAt: c.createdAt,
+    own: c.sessionId === sid
+  };
+}
+
+app.get('/api/skins/:id/comments', async (req, res) => {
+  const sid = getSession(req, res);
+  const comments = await Comment.find({ skinId: req.params.id }).sort({ createdAt: 1 }).lean();
+  res.json(comments.map(c => publicComment(c, sid)));
+});
+
+app.post('/api/skins/:id/comments', async (req, res) => {
+  const sid = getSession(req, res);
+  const { text } = req.body;
+  if (!text?.trim()) return res.status(400).json({ error: 'Comment cannot be empty' });
+  const skin = await Skin.findOne({ id: req.params.id }, 'id').lean();
+  if (!skin) return res.status(404).json({ error: 'Skin not found' });
+  const comment = new Comment({
+    id: generateId(),
+    skinId: req.params.id,
+    sessionId: sid,
+    authorName: 'Visitor #' + sid.slice(0, 4).toUpperCase(),
+    text: text.trim().slice(0, 500)
+  });
+  await comment.save();
+  res.status(201).json(publicComment(comment.toObject(), sid));
+});
+
+app.delete('/api/skins/:skinId/comments/:id', async (req, res) => {
+  const sid = getSession(req, res);
+  const result = await Comment.deleteOne({ id: req.params.id, skinId: req.params.skinId, sessionId: sid });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Comment not found or not yours' });
+  res.json({ success: true });
+});
+
+// ─── Admin: Delete any comment ─────────────────────────────────
+app.delete('/api/admin/comments/:id', adminAuth, async (req, res) => {
+  const result = await Comment.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Comment not found' });
+  res.json({ success: true });
 });
 
 // ─── Photo Schema ────────────────────────────────────────────
@@ -676,7 +807,7 @@ app.post('/api/admin/skins/:id/feature', adminAuth, async (req, res) => {
 app.patch('/api/admin/skins/:id', adminAuth, async (req, res) => {
   const skin = await Skin.findOne({ id: req.params.id });
   if (!skin) return res.status(404).json({ error: 'Skin not found' });
-  const { username, gender, description } = req.body;
+  const { username, gender, description, tags } = req.body;
   if (username !== undefined) {
     if (!username.trim()) return res.status(400).json({ error: 'Username cannot be empty' });
     skin.username = username.trim().slice(0, 20);
@@ -687,8 +818,37 @@ app.patch('/api/admin/skins/:id', adminAuth, async (req, res) => {
   if (description !== undefined) {
     skin.description = description.trim().slice(0, 500) || '.';
   }
+  if (tags !== undefined) {
+    if (!Array.isArray(tags)) return res.status(400).json({ error: 'Tags must be an array' });
+    const validTags = await Tag.find({ id: { $in: tags } }, 'id').lean();
+    skin.tags = validTags.map(t => t.id);
+  }
   await skin.save();
-  res.json({ success: true, username: skin.username, gender: skin.gender, description: skin.description });
+  res.json({ success: true, username: skin.username, gender: skin.gender, description: skin.description, tags: skin.tags });
+});
+
+// ─── Admin: Tag catalogue (create/list/delete) ────────────────
+app.get('/api/tags', async (req, res) => {
+  const tags = await Tag.find().sort({ name: 1 }).lean();
+  res.json(tags.map(t => ({ id: t.id, name: t.name })));
+});
+
+app.post('/api/admin/tags', adminAuth, async (req, res) => {
+  const { name } = req.body;
+  if (!name?.trim()) return res.status(400).json({ error: 'Tag name is required' });
+  const cleanName = name.trim().slice(0, 30);
+  const exists = await Tag.findOne({ name: { $regex: `^${cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } });
+  if (exists) return res.status(409).json({ error: 'This tag already exists' });
+  const tag = new Tag({ id: generateId(), name: cleanName });
+  await tag.save();
+  res.status(201).json({ id: tag.id, name: tag.name });
+});
+
+app.delete('/api/admin/tags/:id', adminAuth, async (req, res) => {
+  const result = await Tag.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Tag not found' });
+  await Skin.updateMany({ tags: req.params.id }, { $pull: { tags: req.params.id } });
+  res.json({ success: true });
 });
 
 // ─── Admin: Delete any skin ──────────────────────────────────
