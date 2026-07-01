@@ -1090,8 +1090,6 @@
 
   <!-- ── BROWSE ── -->
   <div class="panel active" id="panel-browse">
-    <div id="highlights-row" class="highlights-row"></div>
-
     <div class="filter-bar" id="browse-filters">
       <select class="filter-select" id="filter-gender" onchange="loadSkins()">
         <option value="any">🎲 Any gender</option>
@@ -1126,6 +1124,8 @@
 
   <!-- ── TOP 10 ── -->
   <div class="panel" id="panel-top">
+    <div id="highlights-row" class="highlights-row"></div>
+
     <div class="top-filters">
       <button class="filter-pill active" onclick="loadTop('any', this)">All</button>
       <button class="filter-pill" onclick="loadTop('female', this)">♀️ Female</button>
@@ -1493,7 +1493,7 @@
     if (panel) panel.classList.add('active');
     if (name !== 'search') document.getElementById('search-input').value = '';
     if (name === 'browse' && pool.length === 0) loadSkins();
-    if (name === 'top') loadTop('any');
+    if (name === 'top') { loadTop('any'); loadHighlights(); }
     if (name === 'favourites') loadFavourites();
     if (name === 'media') loadMediaTab();
     if (name === 'mine') loadMine();
