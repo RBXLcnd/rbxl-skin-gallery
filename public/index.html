@@ -703,6 +703,72 @@
     /* ── Photos ── */
     .photo-section { margin-top: 12px; }
     .photo-section-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; font-weight: 500; }
+
+    /* ── Tags ── */
+    .skin-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .tag-chip {
+      font-size: 11px; font-weight: 500;
+      padding: 3px 10px; border-radius: 20px;
+      background: var(--accent-dim); color: var(--accent);
+      border: 1px solid rgba(88,101,242,0.25);
+    }
+    html.light .tag-chip { color: #4452d6; }
+    .tag-chip-toggle {
+      font-family: 'DM Sans', sans-serif;
+      font-size: 11px; font-weight: 500;
+      padding: 5px 11px; border-radius: 20px;
+      background: var(--surface2); color: var(--muted);
+      border: 1px solid var(--border);
+      cursor: pointer; transition: all 0.15s;
+    }
+    .tag-chip-toggle.active { background: var(--accent-dim); color: var(--accent); border-color: rgba(88,101,242,0.4); }
+    html.light .tag-chip-toggle.active { color: #4452d6; }
+
+    /* ── Highlights (Skin of Day/Week/Month) ── */
+    .highlights-row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 1.25rem; }
+    .highlight-card {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 8px 12px;
+      cursor: pointer; transition: border-color 0.15s;
+    }
+    .highlight-card:hover { border-color: var(--border2); }
+    .highlight-icon { font-size: 20px; flex-shrink: 0; }
+    .highlight-info { flex: 1; min-width: 0; }
+    .highlight-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
+    .highlight-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .highlight-avatar { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; background: var(--surface2); flex-shrink: 0; }
+
+    /* ── Comments ── */
+    .comments-section { margin-top: 14px; }
+    .comments-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; font-weight: 500; }
+    .comment-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+    .comment-item {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px;
+    }
+    .comment-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px; }
+    .comment-author { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .comment-date { font-size: 10px; color: var(--hint); }
+    .comment-text { font-size: 13px; line-height: 1.45; word-break: break-word; }
+    .comment-delete { background: none; border: none; color: var(--hint); cursor: pointer; font-size: 11px; padding: 0 2px; }
+    .comment-delete:hover { color: var(--dislike); }
+    .comment-input-row { display: flex; gap: 6px; min-width: 0; }
+    .comment-toggle-btn { font-size: 12px; }
+
+    /* ── Admin tag toggle chips ── */
+    .tag-chip-toggle {
+      font-size: 11px; font-weight: 500;
+      padding: 4px 10px; border-radius: 20px; cursor: pointer;
+      background: var(--surface2); color: var(--muted);
+      border: 1px solid var(--border); transition: all 0.15s;
+    }
+    .tag-chip-toggle.active {
+      background: var(--accent-dim); color: var(--accent);
+      border-color: rgba(88,101,242,0.4);
+    }
+    .tag-chip-toggle:hover { border-color: var(--border2); }
+
     .photo-grid { display: flex; gap: 8px; flex-wrap: wrap; }
     .photo-thumb {
       width: 72px; height: 72px; border-radius: 8px;
@@ -1024,12 +1090,17 @@
 
   <!-- ── BROWSE ── -->
   <div class="panel active" id="panel-browse">
+    <div id="highlights-row" class="highlights-row"></div>
+
     <div class="filter-bar" id="browse-filters">
       <select class="filter-select" id="filter-gender" onchange="loadSkins()">
         <option value="any">🎲 Any gender</option>
         <option value="female">♀️ Female</option>
         <option value="male">♂️ Male</option>
         <option value="other">🌈 Other</option>
+      </select>
+      <select class="filter-select" id="filter-tag" onchange="loadSkins()">
+        <option value="any">🏷️ Any tag</option>
       </select>
       <select class="filter-select" id="filter-sort" onchange="loadSkins()">
         <option value="newest">🆕 Newest first</option>
@@ -1213,6 +1284,10 @@
       <label class="form-label">Description</label>
       <textarea class="form-input" id="admin-edit-desc-input" rows="3" maxlength="500" style="margin-bottom:12px"></textarea>
     </div>
+    <div class="form-group">
+      <label class="form-label">Tags</label>
+      <div id="admin-edit-tags" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px"></div>
+    </div>
     <div class="modal-btns">
       <button class="btn btn-primary" onclick="confirmAdminEdit()">Save</button>
       <button class="btn btn-ghost" onclick="closeAdminEditModal()">Cancel</button>
@@ -1339,6 +1414,59 @@
     document.getElementById('stat-male').textContent = data.male != null ? data.male : '—';
   }
 
+  // ── Tags ─────────────────────────────────────────────────────
+  let TAGS_MAP = {}; // id -> name
+  async function loadTags() {
+    try {
+      const tags = await api('/api/tags');
+      if (!Array.isArray(tags)) return;
+      TAGS_MAP = {};
+      tags.forEach(function(t) { TAGS_MAP[t.id] = t.name; });
+      const sel = document.getElementById('filter-tag');
+      if (sel) {
+        const current = sel.value;
+        sel.innerHTML = '<option value="any">🏷️ Any tag</option>' +
+          tags.map(function(t) { return '<option value="' + t.id + '">' + h(t.name) + '</option>'; }).join('');
+        sel.value = current || 'any';
+      }
+    } catch (e) {}
+  }
+
+  // ── Highlights (Skin of Day/Week/Month) ─────────────────────
+  async function loadHighlights() {
+    const el = document.getElementById('highlights-row');
+    if (!el) return;
+    try {
+      const data = await api('/api/skins/highlights');
+      const items = [
+        ['day', '☀️', 'Skin of the Day', data && data.day],
+        ['week', '📅', 'Skin of the Week', data && data.week],
+        ['month', '🏆', 'Skin of the Month', data && data.month]
+      ].filter(function(x) { return x[3]; });
+      if (!items.length) { el.innerHTML = ''; return; }
+      el.innerHTML = items.map(function(x) {
+        const p = x[3];
+        const avatar = p.avatarUrl
+          ? '<img class="highlight-avatar" src="' + p.avatarUrl + '" onerror="imgErr(this)">'
+          : '<div class="highlight-avatar"></div>';
+        return '<div class="highlight-card" data-action="jumptoUsername" data-username="' + h(p.username) + '">' +
+          '<span class="highlight-icon">' + x[1] + '</span>' +
+          avatar +
+          '<div class="highlight-info">' +
+          '<div class="highlight-label">' + x[2] + '</div>' +
+          '<div class="highlight-name">' + h(p.username) + '</div>' +
+          '</div></div>';
+      }).join('');
+    } catch (e) { el.innerHTML = ''; }
+  }
+
+  async function jumpToUsername(username) {
+    showTab('browse');
+    await loadSkins();
+    const idx = pool.findIndex(function(p) { return p.username.toLowerCase() === username.toLowerCase(); });
+    if (idx >= 0) { currentIndex = idx; renderCurrent(); }
+  }
+
   // ── Tabs ─────────────────────────────────────────────────────
   const MAIN_TABS = ['browse','top','favourites','media','submit','mine','admin'];
   function showTab(name) {
@@ -1362,11 +1490,12 @@
   async function loadSkins() {
     const gender = document.getElementById('filter-gender').value;
     const sort = document.getElementById('filter-sort').value;
+    const tag = document.getElementById('filter-tag').value;
     document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     document.getElementById('btn-prev').disabled = true;
     document.getElementById('btn-next').disabled = true;
     document.getElementById('nav-counter').textContent = '— / —';
-    const data = await api('/api/skins?gender=' + gender + '&sort=' + sort);
+    const data = await api('/api/skins?gender=' + gender + '&sort=' + sort + '&tag=' + encodeURIComponent(tag));
     pool = Array.isArray(data) ? data : [];
     currentIndex = 0;
     renderCurrent();
@@ -1426,6 +1555,13 @@
       ? '<img class="skin-avatar" src="' + p.avatarUrl + '" alt="' + h(p.username) + '" data-action="lightbox" data-url="' + p.avatarUrl + '" data-name="' + h(p.username) + '" onerror="imgErr(this)">'
       : '<div class="skin-avatar-placeholder">🎮</div>';
 
+    const tagsHtml = (p.tags && p.tags.length)
+      ? '<div class="skin-tags">' + p.tags.map(function(tid) {
+          const name = TAGS_MAP[tid];
+          return name ? '<span class="tag-chip">🏷️ ' + h(name) + '</span>' : '';
+        }).join('') + '</div>'
+      : '';
+
     return '<div class="skin-card" data-skinid="' + p.id + '">' +
       '<div class="skin-card-accent ' + p.gender + '"></div>' +
       '<div class="skin-card-body">' +
@@ -1442,17 +1578,27 @@
           '<span class="score-num score-dislike">👎 ' + p.dislikes + '</span>' +
         '</div>' +
       '</div>' +
+      tagsHtml +
       '<div class="skin-desc' + descPlaceholder + '">' + h(descText) + '</div>' +
       '<div class="skin-actions">' +
         voteHtml +
         '<button class="btn btn-fav' + favClass + '" data-action="fav" data-id="' + p.id + '" data-context="' + context + '" title="Favourite">⭐</button>' +
         '<button class="btn btn-ghost" data-action="copy" data-id="' + p.id + '" data-username="' + h(p.username) + '">📋 ' + copyLabel + '</button>' +
         '<button class="btn btn-ghost" data-action="share" data-id="' + p.id + '" data-username="' + h(p.username) + '">🔗</button>' +
+        '<button class="btn btn-ghost comment-toggle-btn" data-action="togglecomments" data-id="' + p.id + '">💬 Comments</button>' +
         editHtml +
       '</div>' +
       '<div class="photo-section">' +
         '<div class="photo-section-title">📸 Screenshots</div>' +
         '<div class="photo-grid" id="photo-grid-' + p.id + '"><div style="font-size:11px;color:var(--hint)">Loading...</div></div>' +
+      '</div>' +
+      '<div class="comments-section" id="comments-section-' + p.id + '" style="display:none">' +
+        '<div class="comments-title">💬 Comments</div>' +
+        '<div class="comment-list" id="comment-list-' + p.id + '"><div style="font-size:11px;color:var(--hint)">Loading...</div></div>' +
+        '<div class="comment-input-row">' +
+          '<input class="form-input" id="comment-input-' + p.id + '" placeholder="Write a comment..." maxlength="500" style="flex:1" onkeydown="if(event.key===\'Enter\')postComment(\'' + p.id + '\')">' +
+          '<button class="btn btn-primary btn-sm" data-action="postcomment" data-id="' + p.id + '">Post</button>' +
+        '</div>' +
       '</div>' +
       '</div></div>';
   }
@@ -1479,6 +1625,9 @@
       else if (action === 'edit') openEdit(id, btn.dataset.desc);
       else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
       else if (action === 'addphoto') openPhotoUpload(id);
+      else if (action === 'togglecomments') toggleComments(id);
+      else if (action === 'postcomment') postComment(id);
+      else if (action === 'deletecomment') deleteComment(btn.dataset.skinid, id);
     });
   }
 
@@ -1496,11 +1645,12 @@
     const action = btn.dataset.action;
     const id = btn.dataset.id;
     if (action === 'jumpto') jumpTo(id);
+    else if (action === 'jumptoUsername') jumpToUsername(btn.dataset.username);
     else if (action === 'gotsubmit') showTab('submit');
     else if (action === 'approve') adminApprovePhoto(id);
     else if (action === 'reject') adminRejectPhoto(id);
     else if (action === 'feature') adminToggleFeatured(id);
-    else if (action === 'adminedit') openAdminEdit(id, btn.dataset.username, btn.dataset.gender, btn.dataset.desc);
+    else if (action === 'adminedit') openAdminEdit(id, btn.dataset.username, btn.dataset.gender, btn.dataset.desc, btn.dataset.tags);
     else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
     else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
     else if (action === 'adminview') setAdminView(btn.dataset.view);
@@ -1514,6 +1664,11 @@
     else if (action === 'backtotickets') renderTicketList();
     else if (action === 'adminopenticket') adminOpenTicketChat(id);
     else if (action === 'adminbacktotickets') refreshAdmin();
+    else if (action === 'togglecomments') toggleComments(id);
+    else if (action === 'postcomment') postComment(id);
+    else if (action === 'deletecomment') deleteComment(btn.dataset.skinid, id);
+    else if (action === 'createtag') adminCreateTag();
+    else if (action === 'deletetag') adminDeleteTag(id, btn.dataset.name);
   });
 
   // ── Photos ───────────────────────────────────────────────────
@@ -1537,6 +1692,71 @@
         else if (t.dataset.action === 'addphoto') openPhotoUpload(t.dataset.id);
       });
     } catch(e) { el.innerHTML = ''; }
+  }
+
+  // ── Comments ─────────────────────────────────────────────────
+  const loadedComments = {}; // skinId -> true once loaded
+  function toggleComments(skinId) {
+    const section = document.getElementById('comments-section-' + skinId);
+    if (!section) return;
+    const isOpen = section.style.display !== 'none';
+    if (isOpen) { section.style.display = 'none'; return; }
+    section.style.display = 'block';
+    if (!loadedComments[skinId]) { loadedComments[skinId] = true; loadCommentsForSkin(skinId); }
+  }
+
+  function timeAgo(iso) {
+    const diff = Date.now() - new Date(iso).getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return mins + 'm ago';
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return hrs + 'h ago';
+    const days = Math.floor(hrs / 24);
+    return days + 'd ago';
+  }
+
+  async function loadCommentsForSkin(skinId) {
+    const el = document.getElementById('comment-list-' + skinId);
+    if (!el) return;
+    try {
+      const comments = await api('/api/skins/' + skinId + '/comments');
+      if (!Array.isArray(comments) || !comments.length) {
+        el.innerHTML = '<div style="font-size:12px;color:var(--hint)">No comments yet. Be the first!</div>';
+        return;
+      }
+      el.innerHTML = comments.map(function(c) {
+        const delBtn = (c.own || isAdminLoggedIn())
+          ? '<button class="comment-delete" data-action="deletecomment" data-id="' + c.id + '" data-skinid="' + skinId + '">🗑️</button>'
+          : '';
+        return '<div class="comment-item">' +
+          '<div class="comment-head"><span class="comment-author">' + h(c.authorName) + '</span>' +
+          '<span style="display:flex;align-items:center;gap:6px"><span class="comment-date">' + timeAgo(c.createdAt) + '</span>' + delBtn + '</span></div>' +
+          '<div class="comment-text">' + h(c.text) + '</div>' +
+          '</div>';
+      }).join('');
+    } catch (e) { el.innerHTML = '<div style="font-size:12px;color:var(--hint)">Failed to load comments.</div>'; }
+  }
+
+  function isAdminLoggedIn() { return !!adminPw; }
+
+  async function postComment(skinId) {
+    const input = document.getElementById('comment-input-' + skinId);
+    if (!input) return;
+    const text = input.value.trim();
+    if (!text) return;
+    const data = await api('/api/skins/' + skinId + '/comments', { method: 'POST', body: JSON.stringify({ text: text }) });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    input.value = '';
+    loadCommentsForSkin(skinId);
+  }
+
+  async function deleteComment(skinId, commentId) {
+    const headers = isAdminLoggedIn() ? { 'x-admin-pw': adminPw } : {};
+    const url = isAdminLoggedIn() ? '/api/admin/comments/' + commentId : '/api/skins/' + skinId + '/comments/' + commentId;
+    const data = await api(url, { method: 'DELETE', headers: headers });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    loadCommentsForSkin(skinId);
   }
 
   function openPhotoUpload(skinId) {
@@ -1673,11 +1893,22 @@
 
   // ── Admin: Edit any skin ───────────────────────────────────────
   let adminEditId = null;
-  function openAdminEdit(id, username, gender, desc) {
+  function openAdminEdit(id, username, gender, desc, currentTags) {
     adminEditId = id;
     document.getElementById('admin-edit-username').value = username;
     document.getElementById('admin-edit-gender').value = gender;
     document.getElementById('admin-edit-desc-input').value = (desc === 'No description provided.' ? '' : desc);
+    const selected = (currentTags || '').split(',').filter(Boolean);
+    const tagsEl = document.getElementById('admin-edit-tags');
+    const tagIds = Object.keys(TAGS_MAP);
+    if (!tagIds.length) {
+      tagsEl.innerHTML = '<span style="font-size:12px;color:var(--hint)">No tags yet. Create some in the Tags admin section.</span>';
+    } else {
+      tagsEl.innerHTML = tagIds.map(function(tid) {
+        const isOn = selected.indexOf(tid) >= 0;
+        return '<button type="button" class="tag-chip-toggle' + (isOn ? ' active' : '') + '" data-tagid="' + tid + '" onclick="this.classList.toggle(\'active\')">🏷️ ' + h(TAGS_MAP[tid]) + '</button>';
+      }).join('');
+    }
     document.getElementById('admin-edit-overlay').classList.add('open');
   }
   function closeAdminEditModal() { document.getElementById('admin-edit-overlay').classList.remove('open'); adminEditId = null; }
@@ -1686,11 +1917,12 @@
     const username = document.getElementById('admin-edit-username').value.trim();
     const gender = document.getElementById('admin-edit-gender').value;
     const description = document.getElementById('admin-edit-desc-input').value.trim();
+    const selectedTags = Array.from(document.querySelectorAll('#admin-edit-tags .tag-chip-toggle.active')).map(function(b) { return b.dataset.tagid; });
     if (!username) { showToast('❌ Username cannot be empty', 'error'); return; }
     const data = await api('/api/admin/skins/' + adminEditId, {
       method: 'PATCH',
       headers: { 'x-admin-pw': adminPw },
-      body: JSON.stringify({ username: username, gender: gender, description: description })
+      body: JSON.stringify({ username: username, gender: gender, description: description, tags: selectedTags })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Skin updated!', 'success');
@@ -1877,7 +2109,7 @@
     await refreshAdmin();
   }
 
-  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos'
+  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags'
   let adminTicketsCache = [];
   let adminOpenTicketId = null;
 
@@ -1982,6 +2214,7 @@
       '<button class="filter-pill' + (adminView==='photos'?' active':'') + '" data-action="adminview" data-view="photos">📸 Manage Photos</button>' +
       '<button class="filter-pill' + (adminView==='tickets'?' active':'') + '" data-action="adminview" data-view="tickets">🎫 Tickets (' + (stats.openTickets||0) + ')</button>' +
       '<button class="filter-pill' + (adminView==='media'?' active':'') + '" data-action="adminview" data-view="media">🎬 Files &amp; Videos</button>' +
+      '<button class="filter-pill' + (adminView==='tags'?' active':'') + '" data-action="adminview" data-view="tags">🏷️ Tags</button>' +
       '</div>';
 
     if (adminView === 'media') {
@@ -2013,6 +2246,34 @@
             '</div></div>';
         }).join('') + '</div>';
       }
+      el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'tags') {
+      const tags = await api('/api/tags');
+      const tagList = Array.isArray(tags) ? tags : [];
+
+      html += '<div class="form-card" style="margin-bottom:14px">' +
+        '<div class="form-title">🏷️ Create Tag</div>' +
+        '<div class="form-group"><label class="form-label">Tag name</label><input class="form-input" id="tag-name-input" placeholder="e.g. Anime" maxlength="30"></div>' +
+        '<button class="btn btn-primary btn-full" data-action="createtag">➕ Create Tag</button>' +
+        '</div>';
+
+      if (!tagList.length) {
+        html += '<div class="empty"><div class="empty-icon">🏷️</div><div class="empty-text">No tags yet. Create one above.</div></div>';
+      } else {
+        html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL TAGS</div>' +
+          '<div class="admin-grid">' +
+          tagList.map(function(t) {
+            return '<div class="admin-item">' +
+              '<div class="admin-info"><div class="admin-name">🏷️ ' + h(t.name) + '</div></div>' +
+              '<div class="admin-actions">' +
+              '<button class="btn btn-danger btn-sm" data-action="deletetag" data-id="' + t.id + '" data-name="' + h(t.name) + '">🗑️</button>' +
+              '</div></div>';
+          }).join('') + '</div>';
+      }
+
       el.innerHTML = html;
       return;
     }
@@ -2095,7 +2356,7 @@
           '<div class="admin-name">' + h(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
           '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
           '<div class="admin-actions">' +
-          '<button class="btn btn-ghost btn-sm" data-action="adminedit" data-id="' + s.id + '" data-username="' + h(s.username) + '" data-gender="' + s.gender + '" data-desc="' + h(s.description || '') + '" title="Edit">✏️</button>' +
+          '<button class="btn btn-ghost btn-sm" data-action="adminedit" data-id="' + s.id + '" data-username="' + h(s.username) + '" data-gender="' + s.gender + '" data-desc="' + h(s.description || '') + '" data-tags="' + ((s.tags||[]).join(',')) + '" title="Edit">✏️</button>' +
           '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">⭐</button>' +
           '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
           '</div></div>';
@@ -2194,6 +2455,27 @@
     const data = await api('/api/admin/media/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
     if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
     showToast('🗑️ Deleted', 'success');
+    await refreshAdmin();
+  }
+
+  // ── Admin: Tags ─────────────────────────────────────────────
+  async function adminCreateTag() {
+    const input = document.getElementById('tag-name-input');
+    const name = input ? input.value.trim() : '';
+    if (!name) { showToast('❌ Type a tag name first', 'error'); return; }
+    const data = await api('/api/admin/tags', { method: 'POST', headers: { 'x-admin-pw': adminPw }, body: JSON.stringify({ name: name }) });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Tag created!', 'success');
+    await loadTags();
+    await refreshAdmin();
+  }
+
+  async function adminDeleteTag(id, name) {
+    if (!confirm('Delete tag "' + name + '"? It will be removed from all skins.')) return;
+    const data = await api('/api/admin/tags/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
+    showToast('🗑️ Tag deleted', 'success');
+    await loadTags();
     await refreshAdmin();
   }
 
@@ -2472,6 +2754,8 @@
   checkDisclaimer();
   initTheme();
   loadStats();
+  loadTags();
+  loadHighlights();
   autoRedeemFromUrl();
   const urlParams = new URLSearchParams(location.search);
   const sharedSkin = urlParams.get('skin');
