@@ -1077,6 +1077,7 @@
     <button class="tab-btn" onclick="showTab('top')"><span class="tab-icon">🏆</span> Top 10</button>
     <button class="tab-btn" onclick="showTab('favourites')"><span class="tab-icon">⭐</span> Favs</button>
     <button class="tab-btn" onclick="showTab('media')"><span class="tab-icon">🎬</span> Files &amp; Videos</button>
+    <button class="tab-btn" onclick="showTab('discord')"><span class="tab-icon">🎧</span> Discord</button>
     <button class="tab-btn" onclick="showTab('submit')"><span class="tab-icon">📤</span> Submit</button>
     <button class="tab-btn" onclick="showTab('mine')"><span class="tab-icon">👤</span> Mine</button>
     <button class="tab-btn" onclick="showTab('admin')"><span class="tab-icon">🛡️</span> Admin</button>
@@ -1193,6 +1194,13 @@
   <!-- ── FILES & VIDEOS ── -->
   <div class="panel" id="panel-media">
     <div id="media-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── DISCORD PARTNERS ── -->
+  <div class="panel" id="panel-discord">
+    <div id="discord-content">
       <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
     </div>
   </div>
@@ -1483,7 +1491,7 @@
   }
 
   // ── Tabs ─────────────────────────────────────────────────────
-  const MAIN_TABS = ['browse','top','favourites','media','submit','mine','admin'];
+  const MAIN_TABS = ['browse','top','favourites','media','discord','submit','mine','admin','tickets'];
   function showTab(name) {
     document.querySelectorAll('.tab-btn').forEach(function(b, i) {
       b.classList.toggle('active', MAIN_TABS[i] === name);
@@ -1496,6 +1504,7 @@
     if (name === 'top') { loadTop('any'); loadHighlights(); }
     if (name === 'favourites') loadFavourites();
     if (name === 'media') loadMediaTab();
+    if (name === 'discord') loadDiscordPartners();
     if (name === 'mine') loadMine();
     if (name === 'admin' && adminPw) refreshAdmin();
     if (name === 'tickets') loadMyTickets();
@@ -1681,11 +1690,10 @@
     else if (action === 'backtotickets') renderTicketList();
     else if (action === 'adminopenticket') adminOpenTicketChat(id);
     else if (action === 'adminbacktotickets') refreshAdmin();
-    else if (action === 'togglecomments') toggleComments(id);
-    else if (action === 'postcomment') postComment(id);
-    else if (action === 'deletecomment') deleteComment(btn.dataset.skinid, id);
     else if (action === 'createtag') adminCreateTag();
     else if (action === 'deletetag') adminDeleteTag(id, btn.dataset.name);
+    else if (action === 'creatediscordpartner') adminCreateDiscordPartner();
+    else if (action === 'deletediscordpartner') adminDeleteDiscordPartner(id, btn.dataset.name);
   });
 
   // ── Photos ───────────────────────────────────────────────────
@@ -2036,6 +2044,32 @@
     });
   }
 
+  // ── Discord Partners ─────────────────────────────────────────
+  async function loadDiscordPartners() {
+    const el = document.getElementById('discord-content');
+    el.innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
+    const data = await api('/api/discord-partners');
+    const list = Array.isArray(data) ? data : [];
+    if (!list.length) {
+      el.innerHTML = '<div class="empty"><div class="empty-icon">🎧</div><div class="empty-text">No partner servers yet.</div></div>';
+      return;
+    }
+    el.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px">' +
+      list.map(function(p) {
+        const icon = p.iconUrl
+          ? '<img src="' + h(p.iconUrl) + '" style="width:52px;height:52px;border-radius:12px;object-fit:cover;flex-shrink:0" onerror="imgErr(this)">'
+          : '<div style="width:52px;height:52px;border-radius:12px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">🎮</div>';
+        return '<div class="form-card" style="display:flex;align-items:center;gap:12px">' +
+          icon +
+          '<div style="flex:1;min-width:0">' +
+            '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:14px">' + h(p.name) + '</div>' +
+            (p.description ? '<div style="font-size:12px;color:var(--muted);margin-top:2px">' + h(p.description) + '</div>' : '') +
+          '</div>' +
+          '<a class="btn btn-primary btn-sm" href="' + h(p.inviteUrl) + '" target="_blank" rel="noopener noreferrer">Join</a>' +
+          '</div>';
+      }).join('') + '</div>';
+  }
+
   // ── Favourites ───────────────────────────────────────────────
   async function loadFavourites() {
     document.getElementById('favs-content').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
@@ -2234,6 +2268,7 @@
       '<button class="filter-pill' + (adminView==='tickets'?' active':'') + '" data-action="adminview" data-view="tickets">🎫 Tickets (' + (stats.openTickets||0) + ')</button>' +
       '<button class="filter-pill' + (adminView==='media'?' active':'') + '" data-action="adminview" data-view="media">🎬 Files &amp; Videos</button>' +
       '<button class="filter-pill' + (adminView==='tags'?' active':'') + '" data-action="adminview" data-view="tags">🏷️ Tags</button>' +
+      '<button class="filter-pill' + (adminView==='discord'?' active':'') + '" data-action="adminview" data-view="discord">🎧 Discord Partners</button>' +
       '</div>';
 
     if (adminView === 'media') {
@@ -2289,6 +2324,38 @@
               '<div class="admin-info"><div class="admin-name">🏷️ ' + h(t.name) + '</div></div>' +
               '<div class="admin-actions">' +
               '<button class="btn btn-danger btn-sm" data-action="deletetag" data-id="' + t.id + '" data-name="' + h(t.name) + '">🗑️</button>' +
+              '</div></div>';
+          }).join('') + '</div>';
+      }
+
+      el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'discord') {
+      const partners = await api('/api/discord-partners');
+      const partnerList = Array.isArray(partners) ? partners : [];
+
+      html += '<div class="form-card" style="margin-bottom:14px">' +
+        '<div class="form-title">🎧 Add Discord Partner</div>' +
+        '<div class="form-group"><label class="form-label">Server name</label><input class="form-input" id="discord-name-input" placeholder="e.g. Roblox Skins Hub" maxlength="60"></div>' +
+        '<div class="form-group"><label class="form-label">Invite link</label><input class="form-input" id="discord-invite-input" placeholder="https://discord.gg/..."></div>' +
+        '<div class="form-group"><label class="form-label">Icon URL (optional)</label><input class="form-input" id="discord-icon-input" placeholder="https://..."></div>' +
+        '<div class="form-group"><label class="form-label">Description (optional)</label><input class="form-input" id="discord-desc-input" placeholder="Short description" maxlength="200"></div>' +
+        '<button class="btn btn-primary btn-full" data-action="creatediscordpartner">➕ Add Partner Server</button>' +
+        '</div>';
+
+      if (!partnerList.length) {
+        html += '<div class="empty"><div class="empty-icon">🎧</div><div class="empty-text">No partner servers yet. Add one above.</div></div>';
+      } else {
+        html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL PARTNER SERVERS</div>' +
+          '<div class="admin-grid">' +
+          partnerList.map(function(p) {
+            return '<div class="admin-item">' +
+              '<div class="admin-info"><div class="admin-name">🎧 ' + h(p.name) + '</div>' +
+              '<div style="font-size:11px;color:var(--muted)">' + h(p.inviteUrl) + '</div></div>' +
+              '<div class="admin-actions">' +
+              '<button class="btn btn-danger btn-sm" data-action="deletediscordpartner" data-id="' + p.id + '" data-name="' + h(p.name) + '">🗑️</button>' +
               '</div></div>';
           }).join('') + '</div>';
       }
@@ -2495,6 +2562,31 @@
     if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
     showToast('🗑️ Tag deleted', 'success');
     await loadTags();
+    await refreshAdmin();
+  }
+
+  // ── Admin: Discord Partners ───────────────────────────────────
+  async function adminCreateDiscordPartner() {
+    const name = (document.getElementById('discord-name-input') || {}).value || '';
+    const inviteUrl = (document.getElementById('discord-invite-input') || {}).value || '';
+    const iconUrl = (document.getElementById('discord-icon-input') || {}).value || '';
+    const description = (document.getElementById('discord-desc-input') || {}).value || '';
+    if (!name.trim()) { showToast('❌ Type a server name first', 'error'); return; }
+    if (!inviteUrl.trim()) { showToast('❌ Add an invite link first', 'error'); return; }
+    const data = await api('/api/admin/discord-partners', {
+      method: 'POST', headers: { 'x-admin-pw': adminPw },
+      body: JSON.stringify({ name: name.trim(), inviteUrl: inviteUrl.trim(), iconUrl: iconUrl.trim(), description: description.trim() })
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('✅ Partner server added!', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminDeleteDiscordPartner(id, name) {
+    if (!confirm('Remove partner server "' + name + '"?')) return;
+    const data = await api('/api/admin/discord-partners/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
+    showToast('🗑️ Partner server removed', 'success');
     await refreshAdmin();
   }
 
