@@ -38,6 +38,17 @@ const tagSchema = new mongoose.Schema({
 });
 const Tag = mongoose.model('Tag', tagSchema);
 
+// ─── Discord Partner Schema (admin-managed) ───────────────────
+const discordPartnerSchema = new mongoose.Schema({
+  id:          { type: String, required: true, unique: true },
+  name:        { type: String, required: true },
+  inviteUrl:   { type: String, required: true },
+  iconUrl:     { type: String, default: '' },
+  description: { type: String, default: '' },
+  createdAt:   { type: String, default: () => new Date().toISOString() }
+});
+const DiscordPartner = mongoose.model('DiscordPartner', discordPartnerSchema);
+
 // ─── Comment Schema ────────────────────────────────────────────
 const commentSchema = new mongoose.Schema({
   id:          { type: String, required: true, unique: true },
@@ -854,6 +865,36 @@ app.delete('/api/admin/tags/:id', adminAuth, async (req, res) => {
   const result = await Tag.deleteOne({ id: req.params.id });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Tag not found' });
   await Skin.updateMany({ tags: req.params.id }, { $pull: { tags: req.params.id } });
+  res.json({ success: true });
+});
+
+// ─── Discord Partners (public list / admin manage) ────────────
+app.get('/api/discord-partners', async (req, res) => {
+  const partners = await DiscordPartner.find().sort({ createdAt: -1 }).lean();
+  res.json(partners.map(p => ({ id: p.id, name: p.name, inviteUrl: p.inviteUrl, iconUrl: p.iconUrl, description: p.description })));
+});
+
+app.post('/api/admin/discord-partners', adminAuth, async (req, res) => {
+  const { name, inviteUrl, iconUrl, description } = req.body;
+  if (!name?.trim()) return res.status(400).json({ error: 'Server name is required' });
+  if (!inviteUrl?.trim()) return res.status(400).json({ error: 'Invite link is required' });
+  if (!/^https?:\/\/(www\.)?(discord\.gg|discord\.com\/invite)\//i.test(inviteUrl.trim())) {
+    return res.status(400).json({ error: 'Invite link must be a valid discord.gg or discord.com/invite URL' });
+  }
+  const partner = new DiscordPartner({
+    id: generateId(),
+    name: name.trim().slice(0, 60),
+    inviteUrl: inviteUrl.trim(),
+    iconUrl: iconUrl?.trim().slice(0, 500) || '',
+    description: description?.trim().slice(0, 200) || ''
+  });
+  await partner.save();
+  res.status(201).json({ id: partner.id, name: partner.name, inviteUrl: partner.inviteUrl, iconUrl: partner.iconUrl, description: partner.description });
+});
+
+app.delete('/api/admin/discord-partners/:id', adminAuth, async (req, res) => {
+  const result = await DiscordPartner.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Partner not found' });
   res.json({ success: true });
 });
 
