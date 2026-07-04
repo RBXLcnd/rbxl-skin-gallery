@@ -1082,6 +1082,7 @@
     <button class="tab-btn" onclick="showTab('mine')"><span class="tab-icon">👤</span> Mine</button>
     <button class="tab-btn" onclick="showTab('admin')"><span class="tab-icon">🛡️</span> Admin</button>
     <button class="tab-btn" onclick="showTab('tickets')"><span class="tab-icon">🎫</span> Help</button>
+    <button class="tab-btn" onclick="window.open('/partner','_blank')"><span class="tab-icon">💑</span> Partner</button>
   </nav>
 
   <!-- ── Persistent Search Bar ── -->
@@ -2757,7 +2758,7 @@
       html += '<div class="invite-lock-box">' +
         '<div class="invite-lock-icon">🔒</div>' +
         '<h3>Unlock Files &amp; Videos</h3>' +
-        '<p>Share your invite link with a friend. When they open it (or enter your code), <strong>you</strong> get unlocked — not them. To unlock your own access, ask someone who already has access to share their link or code with you.</p>' +
+        '<p>Share your invite link with a friend. When they open it (or enter your code), you get unlocked, besides that per each friend you invite you earn 10 request credits.</p>' +
         '<div class="invite-code-display">' + h(myInviteCode || '------') + '</div>' +
         '<div class="invite-stat">Share this code, or send your invite link below</div>' +
         '<button class="btn btn-primary btn-full" onclick="copyInviteLink()">🔗 Copy Invite Link</button>' +
