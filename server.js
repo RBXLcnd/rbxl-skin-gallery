@@ -104,12 +104,16 @@ const partnerUserSchema = new mongoose.Schema({
   displayName:    { type: String, default: '' },
   avatar:         { type: String, default: '' },   // Discord CDN URL
   robloxUsername: { type: String, default: '' },
+  robloxAvatar:   { type: String, default: '' },   // cached Roblox headshot URL
+  avatarChoice:   { type: String, enum: ['discord','roblox'], default: 'discord' },
   bio:            { type: String, default: '' },
   age:            { type: Number, default: null },
   gender:         { type: String, default: '' },
   requestCredits: { type: Number, default: 4 },
   requestsToday:  { type: Number, default: 0 },
   requestsReset:  { type: String, default: '' },
+  inviteCode:     { type: String, unique: true, sparse: true },
+  invitedCount:   { type: Number, default: 0 },
   createdAt:      { type: Date, default: Date.now },
   lastSeen:       { type: Date, default: Date.now }
 });
@@ -1080,12 +1084,16 @@ function pChatId(a, b) { return [a, b].sort().join('_'); }
 function todayStr()    { return new Date().toISOString().slice(0, 10); }
 
 function publicPU(u, selfId) {
+  const isSelf = u.id === selfId;
+  const resolvedAvatar = (u.avatarChoice === 'roblox' && u.robloxAvatar) ? u.robloxAvatar : u.avatar;
   return {
     id: u.id, displayName: u.displayName,
-    avatar: u.avatar, discordTag: u.discordTag,
+    avatar: resolvedAvatar, discordTag: u.discordTag,
     robloxUsername: u.robloxUsername, bio: u.bio,
     age: u.age, gender: u.gender,
-    lastSeen: u.lastSeen, isSelf: u.id === selfId
+    avatarChoice: u.avatarChoice, hasRobloxAvatar: !!u.robloxAvatar,
+    lastSeen: u.lastSeen, isSelf,
+    ...(isSelf ? { inviteCode: u.inviteCode, invitedCount: u.invitedCount || 0, discordAvatar: u.avatar, robloxAvatarUrl: u.robloxAvatar || '' } : {})
   };
 }
 
@@ -1128,18 +1136,20 @@ async function discordGetUser(accessToken) {
 // Step 1: redirect to Discord
 app.get('/api/partner/auth/discord', (req, res) => {
   if (!DISCORD_CLIENT_ID) return res.status(500).send('Discord OAuth not configured');
+  const ref = (req.query.ref || '').toString().trim().toUpperCase().slice(0, 12);
   const params = new URLSearchParams({
     client_id: DISCORD_CLIENT_ID,
     redirect_uri: DISCORD_REDIRECT,
     response_type: 'code',
-    scope: 'identify'   // only needs basic profile, no email, no guilds
+    scope: 'identify',   // only needs basic profile, no email, no guilds
+    ...(ref ? { state: ref } : {})
   });
   res.redirect(`https://discord.com/oauth2/authorize?${params}`);
 });
 
 // Step 2: Discord redirects back here with ?code=
 app.get('/api/partner/auth/callback', async (req, res) => {
-  const { code, error } = req.query;
+  const { code, error, state } = req.query;
   if (error || !code) return res.redirect('/partner?auth=error');
   try {
     const tokens  = await discordTokenExchange(code);
@@ -1152,16 +1162,33 @@ app.get('/api/partner/auth/callback', async (req, res) => {
     let user = await PartnerUser.findOne({ discordId: profile.id });
     const isNew = !user;
     if (!user) {
+      let inviteCode; let attempts = 0;
+      do { inviteCode = generateInviteCode(); attempts++; }
+      while (attempts < 5 && await PartnerUser.exists({ inviteCode }));
       user = await PartnerUser.create({
         id: generateId(), discordId: profile.id,
         discordTag: profile.username || profile.global_name || 'User',
         displayName: profile.global_name || profile.username || '',
-        avatar: avatarUrl
+        avatar: avatarUrl, inviteCode
       });
+      // Credit whoever referred this new user (+10 request credits), once
+      const refCode = (state || '').toString().trim().toUpperCase();
+      if (refCode) {
+        const referrer = await PartnerUser.findOne({ inviteCode: refCode });
+        if (referrer && referrer.id !== user.id) {
+          await PartnerUser.updateOne({ id: referrer.id }, { $inc: { requestCredits: 10, invitedCount: 1 } });
+        }
+      }
     } else {
       // Refresh avatar and tag on each login
       user.avatar = avatarUrl;
       user.discordTag = profile.username || profile.global_name || user.discordTag;
+      if (!user.inviteCode) {
+        let inviteCode; let attempts = 0;
+        do { inviteCode = generateInviteCode(); attempts++; }
+        while (attempts < 5 && await PartnerUser.exists({ inviteCode }));
+        user.inviteCode = inviteCode;
+      }
       await user.save();
     }
     // Redirect to partner page with session token in URL hash (never hits server logs)
@@ -1180,12 +1207,31 @@ app.get('/api/partner/me', async (req, res) => {
 
 app.patch('/api/partner/me', async (req, res) => {
   const user = await requirePU(req, res); if (!user) return;
-  const { displayName, robloxUsername, bio, age, gender } = req.body;
+  const { displayName, robloxUsername, bio, age, gender, avatarChoice } = req.body;
   if (displayName  !== undefined) user.displayName    = displayName.trim().slice(0, 30);
-  if (robloxUsername !== undefined) user.robloxUsername = robloxUsername.trim().slice(0, 20);
   if (bio          !== undefined) user.bio            = bio.trim().slice(0, 200);
   if (age          !== undefined) user.age            = Math.min(99, Math.max(13, parseInt(age) || 13));
   if (gender       !== undefined) user.gender         = gender.trim().slice(0, 20);
+  if (robloxUsername !== undefined) {
+    const trimmed = robloxUsername.trim().slice(0, 20);
+    if (trimmed !== user.robloxUsername) {
+      user.robloxUsername = trimmed;
+      user.robloxAvatar = '';
+      if (trimmed) {
+        try {
+          const rid = await getRobloxUserId(trimmed);
+          if (rid) user.robloxAvatar = await getRobloxAvatarUrl(rid) || '';
+        } catch (e) { /* ignore lookup failure, keep robloxAvatar empty */ }
+      }
+      if (!user.robloxAvatar && user.avatarChoice === 'roblox') user.avatarChoice = 'discord';
+    }
+  }
+  if (avatarChoice !== undefined && ['discord','roblox'].includes(avatarChoice)) {
+    if (avatarChoice === 'roblox' && !user.robloxAvatar) {
+      return res.status(400).json({ error: 'Set a valid Roblox username first to use its avatar' });
+    }
+    user.avatarChoice = avatarChoice;
+  }
   await user.save();
   res.json({ ok: true, ...publicPU(user, user.id) });
 });
