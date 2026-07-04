@@ -1288,7 +1288,39 @@ app.post('/api/partner/chat/:chatId/messages', async (req, res) => {
   res.status(201).json({ id: msg.id, fromId: msg.fromId, text: msg.text, createdAt: msg.createdAt, own: true });
 });
 
-// ── Public profile ────────────────────────────────────────────
+// ── Admin: Partner Users ──────────────────────────────────────
+app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
+  const users = await PartnerUser.find().sort({ createdAt: -1 }).lean();
+  res.json(users.map(u => ({
+    id: u.id,
+    displayName: u.displayName || '(no name)',
+    discordTag: u.discordTag,
+    avatar: u.avatar,
+    robloxUsername: u.robloxUsername,
+    age: u.age,
+    gender: u.gender,
+    requestCredits: u.requestCredits,
+    createdAt: u.createdAt,
+    lastSeen: u.lastSeen
+  })));
+});
+
+app.delete('/api/admin/partner-users/:id', adminAuth, async (req, res) => {
+  const user = await PartnerUser.findOne({ id: req.params.id });
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  // Delete all their data: requests, messages
+  await PartnerRequest.deleteMany({ $or: [{ fromId: req.params.id }, { toId: req.params.id }] });
+  // Find all chats involving this user and delete messages
+  const accepted = await PartnerRequest.find({ $or: [{ fromId: req.params.id }, { toId: req.params.id }] }).lean();
+  for (const r of accepted) {
+    const cid = pChatId(r.fromId, r.toId);
+    await PartnerMessage.deleteMany({ chatId: cid });
+  }
+  await PartnerUser.deleteOne({ id: req.params.id });
+  res.json({ success: true });
+});
+
+
 app.get('/api/partner/user/:id', async (req, res) => {
   const me = await requirePU(req, res); if (!me) return;
   const user = await PartnerUser.findOne({ id: req.params.id }).lean();
