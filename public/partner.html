@@ -186,6 +186,45 @@
     .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    /* ── Ads: top / bottom / sidebars ── */
+    .ad-top {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      height: 102px;
+    }
+    @media (max-width: 740px) {
+      .ad-top { display: none; }
+    }
+    .ad-bottom {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow-x: auto;
+      padding: 8px 0;
+    }
+    .page-layout {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      max-width: 1600px;
+      margin: 0 auto;
+    }
+    .sidebar-ad {
+      width: 160px;
+      flex-shrink: 0;
+      position: sticky;
+      top: 70px;
+    }
+    @media (max-width: 1300px) {
+      .sidebar-ad { display: none; }
+    }
+
     /* ── Toast ── */
     #toast { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%) translateY(12px); background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 9px 18px; font-size: 13px; font-weight: 500; z-index: 999; opacity: 0; transition: all 0.22s; pointer-events: none; max-width: 90vw; text-align: center; }
     #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -194,6 +233,35 @@
   </style>
 </head>
 <body>
+
+<!-- Ad Top: 728x90 desktop only -->
+<div class="ad-top">
+  <script>
+    atOptions = {
+      'key' : '2e9a92debdade6b7df90305dfbf2f68c',
+      'format' : 'iframe',
+      'height' : 90,
+      'width' : 728,
+      'params' : {}
+    };
+  </script>
+  <script src="https://www.highperformanceformat.com/2e9a92debdade6b7df90305dfbf2f68c/invoke.js"></script>
+</div>
+
+<div class="page-layout">
+  <div class="sidebar-ad">
+    <script>
+      atOptions = {
+        'key' : 'd933e6c9ace90d937b17936efe599539',
+        'format' : 'iframe',
+        'height' : 300,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script src="https://www.highperformanceformat.com/d933e6c9ace90d937b17936efe599539/invoke.js"></script>
+  </div>
+
 <div class="app">
 
   <div class="header">
@@ -357,6 +425,29 @@
   </div>
 
 </div><!-- /app -->
+
+  <!-- Right sidebar: intentionally left empty for now.
+       Do NOT paste the same zone key here as the left sidebar —
+       loading one zone code twice on the same page counts as duplicate/inflated
+       impressions and can get the account flagged for fraud.
+       Get a SECOND, distinct zone key for this slot, then add its own
+       <script>atOptions=...</script> + invoke.js pair here. -->
+  <div class="sidebar-ad"></div>
+</div><!-- /page-layout -->
+
+<!-- Ad Bottom: 468x60 -->
+<div class="ad-bottom">
+  <script>
+    atOptions = {
+      'key' : '4487882329d420acf045e17e8ffcecd9',
+      'format' : 'iframe',
+      'height' : 60,
+      'width' : 468,
+      'params' : {}
+    };
+  </script>
+  <script src="https://www.highperformanceformat.com/4487882329d420acf045e17e8ffcecd9/invoke.js"></script>
+</div>
 
 <!-- Bottom nav -->
 <nav class="bottom-nav" id="bottom-nav" style="display:none">
