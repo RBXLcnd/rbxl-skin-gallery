@@ -96,6 +96,45 @@ const mediaSchema = new mongoose.Schema({
 });
 const Media = mongoose.model('Media', mediaSchema);
 
+// ─── Partner Match Schemas ─────────────────────────────────────
+const partnerUserSchema = new mongoose.Schema({
+  id:             { type: String, required: true, unique: true },
+  discordId:      { type: String, required: true, unique: true },
+  discordTag:     { type: String, default: '' },   // username#1234
+  displayName:    { type: String, default: '' },
+  avatar:         { type: String, default: '' },   // Discord CDN URL
+  robloxUsername: { type: String, default: '' },
+  bio:            { type: String, default: '' },
+  age:            { type: Number, default: null },
+  gender:         { type: String, default: '' },
+  requestCredits: { type: Number, default: 4 },
+  requestsToday:  { type: Number, default: 0 },
+  requestsReset:  { type: String, default: '' },
+  createdAt:      { type: Date, default: Date.now },
+  lastSeen:       { type: Date, default: Date.now }
+});
+const PartnerUser = mongoose.model('PartnerUser', partnerUserSchema);
+
+const partnerRequestSchema = new mongoose.Schema({
+  id:        { type: String, required: true, unique: true },
+  fromId:    { type: String, required: true },
+  toId:      { type: String, required: true },
+  status:    { type: String, enum: ['pending','accepted','rejected'], default: 'pending' },
+  createdAt: { type: Date, default: Date.now }
+});
+partnerRequestSchema.index({ fromId: 1, toId: 1 });
+const PartnerRequest = mongoose.model('PartnerRequest', partnerRequestSchema);
+
+const partnerMessageSchema = new mongoose.Schema({
+  id:        { type: String, required: true, unique: true },
+  chatId:    { type: String, required: true },  // sorted "idA_idB"
+  fromId:    { type: String, required: true },
+  text:      { type: String, required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+partnerMessageSchema.index({ chatId: 1, createdAt: 1 });
+const PartnerMessage = mongoose.model('PartnerMessage', partnerMessageSchema);
+
 // ─── Session middleware ────────────────────────────────────────
 // Gives every browser a unique session ID via cookie
 function getSession(req, res) {
@@ -714,10 +753,13 @@ app.post('/api/invite/redeem', async (req, res) => {
   user.invitedBy = inviter.sessionId;
   await user.save();
 
-  // Unlock the inviter + increment their count
+// Unlock the inviter + increment their count + grant partner credits
   inviter.unlocked = true;
   inviter.invitedCount = (inviter.invitedCount || 0) + 1;
   await inviter.save();
+
+  // Grant +10 request credits to inviter's PartnerUser if they have an account
+  await PartnerUser.updateOne({ id: inviter.sessionId }, { $inc: { requestCredits: 10 } });
 
   res.json({ success: true, unlocked: user.unlocked });
 });
@@ -1022,6 +1064,241 @@ app.delete('/api/admin/media/:id', adminAuth, async (req, res) => {
   const result = await Media.deleteOne({ id: req.params.id });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
   res.json({ success: true });
+});
+
+// ════════════════════════════════════════════════════════════════
+// ─── PARTNER MATCH ────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════
+
+const DISCORD_CLIENT_ID     = process.env.DISCORD_CLIENT_ID     || '';
+const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || '';
+const SITE_URL              = process.env.SITE_URL || 'http://localhost:3000';
+const DISCORD_REDIRECT      = `${SITE_URL}/api/partner/auth/callback`;
+
+// ── Helpers ──────────────────────────────────────────────────
+function pChatId(a, b) { return [a, b].sort().join('_'); }
+function todayStr()    { return new Date().toISOString().slice(0, 10); }
+
+function publicPU(u, selfId) {
+  return {
+    id: u.id, displayName: u.displayName,
+    avatar: u.avatar, discordTag: u.discordTag,
+    robloxUsername: u.robloxUsername, bio: u.bio,
+    age: u.age, gender: u.gender,
+    lastSeen: u.lastSeen, isSelf: u.id === selfId
+  };
+}
+
+async function requirePU(req, res) {
+  const token = req.headers['x-partner-token'] || '';
+  if (!token) { res.status(401).json({ error: 'Not logged in' }); return null; }
+  const user = await PartnerUser.findOne({ id: token });
+  if (!user) { res.status(401).json({ error: 'Session expired' }); return null; }
+  user.lastSeen = new Date(); await user.save();
+  return user;
+}
+
+// Exchange Discord code for access token
+async function discordTokenExchange(code) {
+  const body = new URLSearchParams({
+    client_id: DISCORD_CLIENT_ID, client_secret: DISCORD_CLIENT_SECRET,
+    grant_type: 'authorization_code', code, redirect_uri: DISCORD_REDIRECT
+  }).toString();
+  return new Promise((resolve, reject) => {
+    const req2 = https.request({
+      hostname: 'discord.com', path: '/api/oauth2/token', method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) }
+    }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } }); });
+    req2.on('error', reject); req2.write(body); req2.end();
+  });
+}
+
+// Fetch Discord user profile
+async function discordGetUser(accessToken) {
+  return new Promise((resolve, reject) => {
+    const req2 = https.request({
+      hostname: 'discord.com', path: '/api/users/@me', method: 'GET',
+      headers: { 'Authorization': `Bearer ${accessToken}` }
+    }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } }); });
+    req2.on('error', reject); req2.end();
+  });
+}
+
+// ── Auth: Discord OAuth2 ─────────────────────────────────────
+// Step 1: redirect to Discord
+app.get('/api/partner/auth/discord', (req, res) => {
+  if (!DISCORD_CLIENT_ID) return res.status(500).send('Discord OAuth not configured');
+  const params = new URLSearchParams({
+    client_id: DISCORD_CLIENT_ID,
+    redirect_uri: DISCORD_REDIRECT,
+    response_type: 'code',
+    scope: 'identify'   // only needs basic profile, no email, no guilds
+  });
+  res.redirect(`https://discord.com/oauth2/authorize?${params}`);
+});
+
+// Step 2: Discord redirects back here with ?code=
+app.get('/api/partner/auth/callback', async (req, res) => {
+  const { code, error } = req.query;
+  if (error || !code) return res.redirect('/partner?auth=error');
+  try {
+    const tokens  = await discordTokenExchange(code);
+    if (tokens.error) return res.redirect('/partner?auth=error');
+    const profile = await discordGetUser(tokens.access_token);
+    if (!profile.id) return res.redirect('/partner?auth=error');
+    const avatarUrl = profile.avatar
+      ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png?size=128`
+      : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
+    let user = await PartnerUser.findOne({ discordId: profile.id });
+    const isNew = !user;
+    if (!user) {
+      user = await PartnerUser.create({
+        id: generateId(), discordId: profile.id,
+        discordTag: profile.username || profile.global_name || 'User',
+        displayName: profile.global_name || profile.username || '',
+        avatar: avatarUrl
+      });
+    } else {
+      // Refresh avatar and tag on each login
+      user.avatar = avatarUrl;
+      user.discordTag = profile.username || profile.global_name || user.discordTag;
+      await user.save();
+    }
+    // Redirect to partner page with session token in URL hash (never hits server logs)
+    res.redirect(`/partner?token=${user.id}&new=${isNew ? '1' : '0'}`);
+  } catch (e) {
+    console.error('Discord OAuth error:', e.message);
+    res.redirect('/partner?auth=error');
+  }
+});
+
+// ── Profile ───────────────────────────────────────────────────
+app.get('/api/partner/me', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  res.json({ ...publicPU(user, user.id), email: user.email, requestCredits: user.requestCredits, requestsToday: user.requestsToday });
+});
+
+app.patch('/api/partner/me', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  const { displayName, robloxUsername, bio, age, gender } = req.body;
+  if (displayName  !== undefined) user.displayName    = displayName.trim().slice(0, 30);
+  if (robloxUsername !== undefined) user.robloxUsername = robloxUsername.trim().slice(0, 20);
+  if (bio          !== undefined) user.bio            = bio.trim().slice(0, 200);
+  if (age          !== undefined) user.age            = Math.min(99, Math.max(13, parseInt(age) || 13));
+  if (gender       !== undefined) user.gender         = gender.trim().slice(0, 20);
+  await user.save();
+  res.json({ ok: true, ...publicPU(user, user.id) });
+});
+
+// ── Discover ─────────────────────────────────────────────────
+app.get('/api/partner/discover', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  const interactions = await PartnerRequest.find(
+    { $or: [{ fromId: user.id }, { toId: user.id }] }, 'fromId toId'
+  ).lean();
+  const seenIds = new Set([user.id]);
+  interactions.forEach(r => { seenIds.add(r.fromId); seenIds.add(r.toId); });
+  const others = await PartnerUser.find({
+    id: { $nin: [...seenIds] },
+    displayName: { $ne: '' }      // only show complete profiles
+  }).sort({ lastSeen: -1 }).limit(100).lean();
+  res.json(others.map(u => publicPU(u, user.id)));
+});
+
+// ── Requests ─────────────────────────────────────────────────
+app.post('/api/partner/request', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  const { toId } = req.body;
+  if (!toId || toId === user.id) return res.status(400).json({ error: 'Invalid target' });
+  const target = await PartnerUser.findOne({ id: toId });
+  if (!target) return res.status(404).json({ error: 'User not found' });
+  const existing = await PartnerRequest.findOne({ fromId: user.id, toId, status: { $in: ['pending','accepted'] } });
+  if (existing) return res.status(409).json({ error: 'Request already sent or accepted' });
+  // Reset daily counter if new day
+  const today = todayStr();
+  if (user.requestsReset !== today) { user.requestsToday = 0; user.requestsReset = today; }
+  const creditsLeft = user.requestCredits - user.requestsToday;
+  if (creditsLeft <= 0) return res.status(429).json({ error: 'No request credits left today', creditsLeft: 0 });
+  user.requestsToday += 1;
+  await user.save();
+  const request = await PartnerRequest.create({ id: generateId(), fromId: user.id, toId });
+  res.json({ ok: true, requestId: request.id, creditsLeft: user.requestCredits - user.requestsToday });
+});
+
+app.get('/api/partner/requests/inbox', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  const requests = await PartnerRequest.find({ toId: user.id, status: 'pending' }).sort({ createdAt: -1 }).lean();
+  const senders = await PartnerUser.find({ id: { $in: requests.map(r => r.fromId) } }).lean();
+  const sMap = {}; senders.forEach(u => { sMap[u.id] = u; });
+  res.json(requests.map(r => ({ id: r.id, createdAt: r.createdAt, from: sMap[r.fromId] ? publicPU(sMap[r.fromId], user.id) : null })));
+});
+
+app.post('/api/partner/request/:id/respond', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  const { accept } = req.body;
+  const request = await PartnerRequest.findOne({ id: req.params.id, toId: user.id, status: 'pending' });
+  if (!request) return res.status(404).json({ error: 'Request not found or already responded' });
+  request.status = accept ? 'accepted' : 'rejected';
+  await request.save();
+  res.json({ ok: true, status: request.status, chatId: accept ? pChatId(request.fromId, request.toId) : null });
+});
+
+// ── Chats ─────────────────────────────────────────────────────
+async function verifyChatAccess(userId, cid) {
+  const [a, b] = cid.split('_');
+  if (userId !== a && userId !== b) return false;
+  const accepted = await PartnerRequest.findOne({
+    $or: [{ fromId: a, toId: b }, { fromId: b, toId: a }],
+    status: 'accepted'
+  });
+  return !!accepted;
+}
+
+app.get('/api/partner/chats', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  const accepted = await PartnerRequest.find({
+    $or: [{ fromId: user.id }, { toId: user.id }], status: 'accepted'
+  }).lean();
+  const partnerIds = accepted.map(r => r.fromId === user.id ? r.toId : r.fromId);
+  const partners = await PartnerUser.find({ id: { $in: partnerIds } }).lean();
+  const pMap = {}; partners.forEach(p => { pMap[p.id] = p; });
+  // Get last message for each chat
+  const chats = await Promise.all(accepted.map(async r => {
+    const pid = r.fromId === user.id ? r.toId : r.fromId;
+    const cid = pChatId(user.id, pid);
+    const last = await PartnerMessage.findOne({ chatId: cid }).sort({ createdAt: -1 }).lean();
+    return { chatId: cid, partner: pMap[pid] ? publicPU(pMap[pid], user.id) : null, lastMessage: last ? { text: last.text, createdAt: last.createdAt, own: last.fromId === user.id } : null };
+  }));
+  res.json(chats);
+});
+
+app.get('/api/partner/chat/:chatId/messages', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  if (!await verifyChatAccess(user.id, req.params.chatId)) return res.status(403).json({ error: 'Forbidden' });
+  const msgs = await PartnerMessage.find({ chatId: req.params.chatId }).sort({ createdAt: 1 }).limit(200).lean();
+  res.json(msgs.map(m => ({ id: m.id, fromId: m.fromId, text: m.text, createdAt: m.createdAt, own: m.fromId === user.id })));
+});
+
+app.post('/api/partner/chat/:chatId/messages', async (req, res) => {
+  const user = await requirePU(req, res); if (!user) return;
+  if (!await verifyChatAccess(user.id, req.params.chatId)) return res.status(403).json({ error: 'Forbidden' });
+  const { text } = req.body;
+  if (!text?.trim()) return res.status(400).json({ error: 'Empty message' });
+  const msg = await PartnerMessage.create({ id: generateId(), chatId: req.params.chatId, fromId: user.id, text: text.trim().slice(0, 1000) });
+  res.status(201).json({ id: msg.id, fromId: msg.fromId, text: msg.text, createdAt: msg.createdAt, own: true });
+});
+
+// ── Public profile ────────────────────────────────────────────
+app.get('/api/partner/user/:id', async (req, res) => {
+  const me = await requirePU(req, res); if (!me) return;
+  const user = await PartnerUser.findOne({ id: req.params.id }).lean();
+  if (!user || !user.displayName) return res.status(404).json({ error: 'User not found' });
+  res.json(publicPU(user, me.id));
+});
+
+
+app.get('/partner', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'partner.html'));
 });
 
 app.get('*', (req, res) => {
