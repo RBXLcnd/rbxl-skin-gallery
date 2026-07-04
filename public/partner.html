@@ -154,6 +154,14 @@
     .chat-send-btn { background: var(--accent); color: #fff; border: none; border-radius: 50%; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 16px; flex-shrink: 0; transition: opacity 0.15s; }
     .chat-empty { text-align: center; padding: 40px 20px; color: var(--hint); font-size: 13px; }
 
+    /* ── Avatar source picker ── */
+    .avatar-choice-opt { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--surface); border: 2px solid var(--border); border-radius: 10px; padding: 10px; cursor: pointer; transition: border-color 0.15s; }
+    .avatar-choice-opt.active { border-color: var(--accent); }
+    .avatar-choice-opt.disabled { opacity: 0.4; cursor: not-allowed; }
+    .avatar-choice-opt img, .avatar-choice-opt .avatar-choice-ph { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--surface2); display: flex; align-items: center; justify-content: center; font-size: 20px; }
+    .avatar-choice-label { font-size: 12px; font-weight: 600; }
+    .avatar-choice-hint { font-size: 10px; color: var(--hint); }
+
     /* ── My profile ── */
     .my-avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; background: var(--surface2); display: block; margin: 0 auto 10px; }
     .my-name { text-align: center; font-family: Syne, sans-serif; font-weight: 700; font-size: 19px; margin-bottom: 2px; }
@@ -199,7 +207,7 @@
       <div class="login-logo">💑</div>
       <div class="login-title">Partner Match</div>
       <div class="login-sub">Find your Roblox partner. Connect with real people from the community.</div>
-      <a class="discord-btn" href="/api/partner/auth/discord">
+      <a class="discord-btn" id="discord-login-btn" href="/api/partner/auth/discord">
         <svg viewBox="0 0 71 55" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M60.105 4.898A58.55 58.55 0 0045.719.608a.22.22 0 00-.233.11 40.784 40.784 0 00-1.8 3.697c-5.456-.817-10.882-.817-16.235 0-.485-1.164-1.201-2.587-1.815-3.697a.228.228 0 00-.233-.11 58.394 58.394 0 00-14.385 4.29.207.207 0 00-.095.082C1.578 18.73-.944 32.144.293 45.39a.244.244 0 00.093.167c6.073 4.46 11.955 7.167 17.729 8.962a.23.23 0 00.249-.082 42.08 42.08 0 003.627-5.9.225.225 0 00-.123-.312 38.772 38.772 0 01-5.539-2.64.228.228 0 01-.022-.378c.372-.279.744-.569 1.1-.862a.22.22 0 01.23-.031c11.619 5.304 24.198 5.304 35.68 0a.219.219 0 01.233.028c.356.293.728.586 1.103.865a.228.228 0 01-.02.378 36.384 36.384 0 01-5.54 2.637.227.227 0 00-.121.315 47.249 47.249 0 003.624 5.897.225.225 0 00.249.084c5.801-1.794 11.684-4.502 17.757-8.961a.228.228 0 00.092-.164c1.48-15.315-2.48-28.618-10.497-40.412a.18.18 0 00-.093-.084zm-36.38 32.427c-3.497 0-6.38-3.211-6.38-7.156 0-3.944 2.827-7.156 6.38-7.156 3.583 0 6.438 3.24 6.382 7.156 0 3.945-2.827 7.156-6.381 7.156zm23.593 0c-3.498 0-6.38-3.211-6.38-7.156 0-3.944 2.826-7.156 6.38-7.156 3.582 0 6.437 3.24 6.38 7.156 0 3.945-2.826 7.156-6.38 7.156z" fill="#fff"/></svg>
         Login with Discord
       </a>
@@ -300,7 +308,21 @@
     <div class="my-name" id="my-name"></div>
     <div class="my-tag" id="my-tag"></div>
     <div class="credits-summary" id="credits-summary"></div>
+
+    <div class="section-title">Invite Friends</div>
+    <div class="credits-summary" style="margin-bottom:20px">
+      <div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:10px">Share your invite link with a friend. When they open it (or enter your code), you get unlocked, besides that per each friend you invite you earn 10 request credits.</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input class="form-input" id="my-invite-link" readonly style="font-size:12px" onclick="this.select()">
+        <button class="btn btn-primary btn-sm" onclick="copyPartnerInviteLink()" style="flex-shrink:0">📋 Copy</button>
+      </div>
+      <div class="credits-summary-hint" id="invited-count-hint" style="margin-top:8px"></div>
+    </div>
+
     <div class="divider"></div>
+    <div class="section-title">Profile Picture</div>
+    <div class="form-group" id="avatar-choice-wrap" style="display:flex;gap:10px;margin-bottom:18px"></div>
+
     <div class="section-title">Edit Profile</div>
     <div class="form-group">
       <label class="form-label">Display Name</label>
@@ -442,6 +464,14 @@ function showScreen(name) {
   const sc = document.getElementById('screen-' + name);
   if (sc) sc.classList.add('active');
   if (name !== 'chat') { clearInterval(chatPollTimer); chatPollTimer = null; }
+  const nav = document.getElementById('bottom-nav');
+  if (name === 'chat') {
+    if (nav.dataset.prevDisplay === undefined) nav.dataset.prevDisplay = nav.style.display;
+    nav.style.display = 'none';
+  } else if (nav.dataset.prevDisplay !== undefined) {
+    nav.style.display = nav.dataset.prevDisplay;
+    delete nav.dataset.prevDisplay;
+  }
 }
 
 function navTo(name) {
@@ -461,9 +491,15 @@ async function init() {
   const token = params.get('token');
   const isNew = params.get('new');
   const authErr = params.get('auth');
+  const ref = params.get('ref');
+  if (ref) { localStorage.setItem('partner_ref', ref.trim().toUpperCase().slice(0, 12)); }
+  const storedRef = localStorage.getItem('partner_ref') || '';
+  const loginBtn = document.getElementById('discord-login-btn');
+  if (loginBtn && storedRef) loginBtn.href = '/api/partner/auth/discord?ref=' + encodeURIComponent(storedRef);
   if (token) {
     TOKEN = token;
     localStorage.setItem('partner_token', TOKEN);
+    localStorage.removeItem('partner_ref');
     history.replaceState({}, '', '/partner');
   }
   if (authErr === 'error') {
@@ -814,6 +850,28 @@ async function loadProfile() {
       <span class="credits-summary-value" style="color:${left===0?'var(--danger)':left<=2?'var(--warn)':'var(--like)'}">${left} / ${ME.requestCredits||0}</span>
     </div>
     <div class="credits-summary-hint">Resets in ${resetIn} · Invite friends to earn +10 credits each</div>`;
+
+  const inviteUrl = ME.inviteCode ? (location.origin + '/partner?ref=' + ME.inviteCode) : '';
+  document.getElementById('my-invite-link').value = inviteUrl;
+  document.getElementById('invited-count-hint').textContent = `👥 ${ME.invitedCount||0} friend${ME.invitedCount===1?'':'s'} invited so far`;
+
+  const avWrap = document.getElementById('avatar-choice-wrap');
+  const discordOpt = ME.discordAvatar
+    ? `<img src="${h(ME.discordAvatar)}" onerror="this.style.display='none'">`
+    : `<div class="avatar-choice-ph">🎮</div>`;
+  const hasRoblox = !!ME.robloxAvatarUrl;
+  const robloxOpt = hasRoblox
+    ? `<img src="${h(ME.robloxAvatarUrl)}" onerror="this.style.display='none'">`
+    : `<div class="avatar-choice-ph">🧱</div>`;
+  avWrap.innerHTML = `
+    <div class="avatar-choice-opt ${ME.avatarChoice!=='roblox'?'active':''}" onclick="pickAvatarChoice('discord')">
+      ${discordOpt}<div class="avatar-choice-label">Discord</div>
+    </div>
+    <div class="avatar-choice-opt ${ME.avatarChoice==='roblox'?'active':''} ${hasRoblox?'':'disabled'}" onclick="${hasRoblox ? "pickAvatarChoice('roblox')" : ''}">
+      ${robloxOpt}<div class="avatar-choice-label">Roblox</div>
+      ${hasRoblox ? '' : '<div class="avatar-choice-hint">Set a Roblox username below</div>'}
+    </div>`;
+
   document.getElementById('edit-name').value   = ME.displayName || '';
   document.getElementById('edit-roblox').value = ME.robloxUsername || '';
   document.getElementById('edit-age').value    = ME.age || '';
@@ -824,6 +882,25 @@ async function loadProfile() {
 }
 
 // ── Boot ───────────────────────────────────────────────────────
+function copyPartnerInviteLink() {
+  const input = document.getElementById('my-invite-link');
+  if (!input.value) return;
+  navigator.clipboard.writeText(input.value)
+    .then(() => showToast('🔗 Invite link copied!', 'ok'))
+    .catch(() => { input.select(); showToast('Select & copy manually', 'ok'); });
+}
+
+async function pickAvatarChoice(choice) {
+  if (ME && ME.avatarChoice === choice) return;
+  const data = await api('/api/partner/me', { method: 'PATCH', body: JSON.stringify({ avatarChoice: choice }) });
+  if (data.error) { showToast('❌ ' + data.error, 'err'); return; }
+  ME = { ...ME, ...data };
+  showToast('✅ Profile picture updated!', 'ok');
+  loadProfile();
+  const av = document.getElementById('my-avatar');
+  if (ME.avatar) { av.src = ME.avatar; av.style.display = 'block'; }
+}
+
 init();
 </script>
 </body>
