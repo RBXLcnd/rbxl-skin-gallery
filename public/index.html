@@ -1679,6 +1679,7 @@
     else if (action === 'feature') adminToggleFeatured(id);
     else if (action === 'adminedit') openAdminEdit(id, btn.dataset.username, btn.dataset.gender, btn.dataset.desc, btn.dataset.tags);
     else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
+    else if (action === 'adminDeletePartnerUser') adminDeletePartnerUser(id, btn.dataset.name);
     else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
     else if (action === 'adminview') setAdminView(btn.dataset.view);
     else if (action === 'deletephoto') adminDeletePhoto(id);
@@ -2163,7 +2164,7 @@
     await refreshAdmin();
   }
 
-  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags'
+  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags' | 'discord' | 'partnerusers'
   let adminTicketsCache = [];
   let adminOpenTicketId = null;
 
@@ -2270,6 +2271,7 @@
       '<button class="filter-pill' + (adminView==='media'?' active':'') + '" data-action="adminview" data-view="media">🎬 Files &amp; Videos</button>' +
       '<button class="filter-pill' + (adminView==='tags'?' active':'') + '" data-action="adminview" data-view="tags">🏷️ Tags</button>' +
       '<button class="filter-pill' + (adminView==='discord'?' active':'') + '" data-action="adminview" data-view="discord">🎧 Discord Partners</button>' +
+      '<button class="filter-pill' + (adminView==='partnerusers'?' active':'') + '" data-action="adminview" data-view="partnerusers">💑 Partner Users</button>' +
       '</div>';
 
     if (adminView === 'media') {
@@ -2358,6 +2360,44 @@
               '<div class="admin-actions">' +
               '<button class="btn btn-danger btn-sm" data-action="deletediscordpartner" data-id="' + p.id + '" data-name="' + h(p.name) + '">🗑️</button>' +
               '</div></div>';
+          }).join('') + '</div>';
+      }
+
+      el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'partnerusers') {
+      const users = await api('/api/admin/partner-users', { headers: { 'x-admin-pw': adminPw } });
+      const list = Array.isArray(users) ? users : [];
+
+      if (!list.length) {
+        html += '<div class="empty"><div class="empty-icon">💑</div><div class="empty-text">No Partner Match users yet.</div></div>';
+      } else {
+        html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">PARTNER MATCH USERS (' + list.length + ')</div>' +
+          '<div class="admin-grid">' +
+          list.map(function(u) {
+            const av = u.avatar
+              ? '<img class="admin-avatar" src="' + h(u.avatar) + '" onerror="this.style.display=\'none\'">'
+              : '';
+            const meta = [
+              u.robloxUsername ? '🎮 ' + h(u.robloxUsername) : '',
+              u.age ? '🎂 ' + u.age : '',
+              u.gender ? h(u.gender) : ''
+            ].filter(Boolean).join(' · ');
+            const lastSeen = u.lastSeen ? new Date(u.lastSeen).toLocaleDateString('en-GB') : '—';
+            return '<div class="admin-item">' +
+              av +
+              '<div class="admin-info">' +
+                '<div class="admin-name">' + h(u.displayName) + '</div>' +
+                '<div class="admin-sub">@' + h(u.discordTag || '—') + '</div>' +
+                (meta ? '<div class="admin-sub">' + meta + '</div>' : '') +
+                '<div class="admin-sub">Last seen: ' + lastSeen + ' · 🎟️ ' + (u.requestCredits || 0) + ' credits</div>' +
+              '</div>' +
+              '<div class="admin-actions">' +
+                '<button class="btn btn-danger btn-sm" data-action="adminDeletePartnerUser" data-id="' + u.id + '" data-name="' + h(u.displayName) + '">🗑️</button>' +
+              '</div>' +
+            '</div>';
           }).join('') + '</div>';
       }
 
@@ -2466,6 +2506,14 @@
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
     loadStats(); await refreshAdmin(); loadSkins();
+  }
+
+  async function adminDeletePartnerUser(id, name) {
+    if (!confirm('Delete Partner user "' + name + '"?\n\nThis will permanently delete their profile, all their requests and all their chat messages. This cannot be undone.')) return;
+    const data = await api('/api/admin/partner-users/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Partner user deleted', 'success');
+    await refreshAdmin();
   }
 
   async function adminApprovePhoto(id) {
