@@ -308,7 +308,7 @@
     </div>
     <div class="form-group">
       <label class="form-label">Age <span style="color:var(--danger)">*</span> <span style="color:var(--hint);font-weight:400">(minimum 13)</span></label>
-      <input class="form-input" id="ob-age" type="number" placeholder="e.g. 17" min="13" max="99">
+      <input class="form-input" id="ob-age" type="number" placeholder="e.g. 20" min="18" max="99">
     </div>
     <div class="form-group">
       <label class="form-label">Gender <span style="color:var(--danger)">*</span></label>
@@ -415,7 +415,7 @@
     </div>
     <div class="form-group">
       <label class="form-label">Age <span style="color:var(--danger)">*</span></label>
-      <input class="form-input" id="edit-age" type="number" min="13" max="99">
+      <input class="form-input" id="edit-age" type="number" min="18" max="99">
     </div>
     <div class="form-group">
       <label class="form-label">Gender <span style="color:var(--danger)">*</span></label>
@@ -638,7 +638,7 @@ async function init() {
   ME = data;
   const profileIncomplete = !ME.displayName || !ME.age || !ME.gender || !ME.platform;
   if (profileIncomplete) {
-    document.getElementById('bottom-nav').style.display = 'flex';
+    document.getElementById('bottom-nav').style.display = 'none';
     prefillOnboardIfPartial();
     showScreen('onboard');
     return;
@@ -681,7 +681,7 @@ async function saveProfile(isOnboard) {
   const setErr = msg => { if (isOnboard) g('ob-error').textContent = msg; else showToast(msg, 'err'); };
 
   if (!name) { setErr('❌ Display name is required.'); return; }
-  if (!ageRaw || !age || age < 13) { setErr('❌ Age is required (minimum 13).'); return; }
+  if (!ageRaw || !age || age < 18) { setErr('❌ Age is required (minimum 18).'); return; }
   if (!gender) { setErr('❌ Please select a gender.'); return; }
   if (!platform) { setErr('❌ Please select Mobile, PC, or Both.'); return; }
 
