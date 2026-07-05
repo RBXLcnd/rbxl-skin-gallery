@@ -92,9 +92,20 @@ const mediaSchema = new mongoose.Schema({
   externalUrl: { type: String, default: '' }, // for large videos hosted elsewhere
   isPreview:   { type: Boolean, default: false }, // visible to non-unlocked users
   size:        { type: Number, default: 0 },
+  downloadCount: { type: Number, default: 0 }, // times downloaded/played (explicit user action only)
   createdAt:   { type: String, default: () => new Date().toISOString() }
 });
 const Media = mongoose.model('Media', mediaSchema);
+
+// Logs every explicit download/play action — lets us count distinct people, not just raw hits
+const downloadLogSchema = new mongoose.Schema({
+  sessionId:  { type: String, required: true },
+  mediaId:    { type: String, required: true },
+  mediaTitle: { type: String, default: '' },
+  mediaType:  { type: String, default: '' },
+  at:         { type: String, default: () => new Date().toISOString() }
+});
+const DownloadLog = mongoose.model('DownloadLog', downloadLogSchema);
 
 // ─── Partner Match Schemas ─────────────────────────────────────
 const partnerUserSchema = new mongoose.Schema({
@@ -802,6 +813,18 @@ app.get('/api/media/:id/content', async (req, res) => {
   res.send(buf);
 });
 
+// POST /api/media/:id/track — log an explicit download/play action (called by the client,
+// NOT fired automatically by <video preload> so counts reflect real user actions)
+app.post('/api/media/:id/track', async (req, res) => {
+  const sid = getSession(req, res);
+  const item = await Media.findOne({ id: req.params.id });
+  if (!item) return res.status(404).json({ error: 'Not found' });
+  item.downloadCount = (item.downloadCount || 0) + 1;
+  await item.save();
+  await DownloadLog.create({ sessionId: sid, mediaId: item.id, mediaTitle: item.title, mediaType: item.type });
+  res.json({ success: true, downloadCount: item.downloadCount });
+});
+
 // ─── Admin middleware ────────────────────────────────────────
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
 
@@ -848,6 +871,24 @@ app.get('/api/admin/stats', adminAuth, async (req, res) => {
   const pendingPhotos = await Photo.countDocuments({ pending: true });
   const openTickets = await Ticket.countDocuments({ status: { $ne: 'closed' } });
   res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, totalPhotos, pendingPhotos, openTickets, days });
+});
+
+// ─── Admin: Analytics (invites + downloads) ──────────────────
+app.get('/api/admin/analytics', adminAuth, async (req, res) => {
+  const [filesVideosInviters, partnerInviters, totalDownloadEvents, distinctDownloaderIds, topDownloadedRaw] = await Promise.all([
+    User.countDocuments({ invitedCount: { $gt: 0 } }),
+    PartnerUser.countDocuments({ invitedCount: { $gt: 0 } }),
+    DownloadLog.countDocuments(),
+    DownloadLog.distinct('sessionId'),
+    Media.find({}, 'id title type downloadCount isPreview').sort({ downloadCount: -1 }).limit(20).lean()
+  ]);
+  res.json({
+    filesVideosInviters,
+    partnerInviters,
+    totalDownloadEvents,
+    distinctDownloaders: distinctDownloaderIds.length,
+    topDownloaded: topDownloadedRaw.map(m => ({ id: m.id, title: m.title, type: m.type, downloadCount: m.downloadCount || 0, isPreview: !!m.isPreview }))
+  });
 });
 
 // ─── Admin: Get all skins ────────────────────────────────────
