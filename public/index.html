@@ -2302,6 +2302,7 @@
       '<button class="filter-pill' + (adminView==='tags'?' active':'') + '" data-action="adminview" data-view="tags">🏷️ Tags</button>' +
       '<button class="filter-pill' + (adminView==='discord'?' active':'') + '" data-action="adminview" data-view="discord">🎧 Discord Partners</button>' +
       '<button class="filter-pill' + (adminView==='partnerusers'?' active':'') + '" data-action="adminview" data-view="partnerusers">💑 Partner Users</button>' +
+      '<button class="filter-pill' + (adminView==='analytics'?' active':'') + '" data-action="adminview" data-view="analytics">📊 Analytics</button>' +
       '</div>';
 
     if (adminView === 'media') {
@@ -2326,7 +2327,7 @@
           return '<div class="admin-item ' + (m.isPreview ? 'featured-item' : '') + '">' +
             '<div style="width:40px;height:40px;border-radius:8px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">' + (m.type === 'video' ? '🎬' : '📄') + '</div>' +
             '<div class="admin-info"><div class="admin-name">' + h(m.title) + (m.isPreview ? ' ⭐' : '') + '</div>' +
-            '<div class="admin-sub">' + m.type + ' · ' + sizeKb + '</div></div>' +
+            '<div class="admin-sub">' + m.type + ' · ' + sizeKb + ' · ⬇️ ' + (m.downloadCount || 0) + '</div></div>' +
             '<div class="admin-actions">' +
             '<button class="btn btn-star btn-sm ' + (m.isPreview ? 'active' : '') + '" data-action="mediapreview" data-id="' + m.id + '">⭐</button>' +
             '<button class="btn btn-danger btn-sm" data-action="mediadelete" data-id="' + m.id + '" data-name="' + h(m.title) + '">🗑️</button>' +
@@ -2429,6 +2430,42 @@
               '</div>' +
             '</div>';
           }).join('') + '</div>';
+      }
+
+      el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'analytics') {
+      const a = await api('/api/admin/analytics', { headers: { 'x-admin-pw': adminPw } });
+      const data = a && !a.error ? a : { filesVideosInviters: 0, partnerInviters: 0, totalDownloadEvents: 0, distinctDownloaders: 0, topDownloaded: [] };
+
+      html += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:16px">' +
+        [
+          ['📨', 'Invited via Files & Videos', data.filesVideosInviters],
+          ['💑', 'Invited via Partner Match', data.partnerInviters],
+          ['⬇️', 'People who downloaded', data.distinctDownloaders],
+          ['📦', 'Total downloads/plays', data.totalDownloadEvents]
+        ].map(function(s) {
+          return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 8px;text-align:center">' +
+            '<div style="font-size:18px">' + s[0] + '</div>' +
+            '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:18px">' + (s[2] || 0) + '</div>' +
+            '<div style="font-size:10px;color:var(--muted)">' + s[1] + '</div></div>';
+        }).join('') + '</div>';
+
+      html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">MOST DOWNLOADED / PLAYED</div>';
+      if (!data.topDownloaded.length) {
+        html += '<div class="empty"><div class="empty-icon">📊</div><div class="empty-text">No downloads or plays tracked yet.</div></div>';
+      } else {
+        html += '<div class="admin-grid">' + data.topDownloaded.map(function(m, i) {
+          return '<div class="admin-item">' +
+            '<div style="width:32px;text-align:center;font-family:Syne,sans-serif;font-weight:700;color:var(--muted);flex-shrink:0">#' + (i+1) + '</div>' +
+            '<div style="width:32px;height:32px;border-radius:8px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">' + (m.type === 'video' ? '🎬' : '📄') + '</div>' +
+            '<div class="admin-info"><div class="admin-name">' + h(m.title) + (m.isPreview ? ' ⭐' : '') + '</div>' +
+            '<div class="admin-sub">' + m.type + '</div></div>' +
+            '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:15px;flex-shrink:0">' + m.downloadCount + '</div>' +
+            '</div>';
+        }).join('') + '</div>';
       }
 
       el.innerHTML = html;
@@ -2874,6 +2911,14 @@
     el.innerHTML = html;
   }
 
+  function trackMediaAction(videoEl, mediaId) {
+    if (videoEl) {
+      if (videoEl.dataset.tracked === '1') return; // only count the first real play, not every resume
+      videoEl.dataset.tracked = '1';
+    }
+    fetch('/api/media/' + mediaId + '/track', { method: 'POST' }).catch(function() {});
+  }
+
   function renderMediaItem(m) {
     const date = new Date(m.createdAt).toLocaleDateString('en-GB');
     const previewBadge = m.isPreview ? '<span class="media-preview-badge">⭐ Preview</span>' : '';
@@ -2891,7 +2936,7 @@
       }
       // Uploaded file — embedded player
       return '<div class="media-item">' +
-        '<video class="media-video" controls preload="metadata" src="/api/media/' + m.id + '/content"></video>' +
+        '<video class="media-video" controls preload="metadata" src="/api/media/' + m.id + '/content" onplay="trackMediaAction(this,\'' + m.id + '\')"></video>' +
         '<div class="media-item-body">' + previewBadge +
         '<div class="media-title">' + h(m.title) + '</div>' +
         '<div class="media-meta">' + date + '</div>' +
@@ -2903,7 +2948,7 @@
     const fileHref = m.externalUrl ? m.externalUrl : '/api/media/' + m.id + '/content';
     const fileBtn = m.externalUrl
       ? '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + fileHref + '" target="_blank" rel="noopener">⬇️ Download</a>'
-      : '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + fileHref + '" download>⬇️ Download</a>';
+      : '<a class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex" href="' + fileHref + '" download onclick="trackMediaAction(null,\'' + m.id + '\')">⬇️ Download</a>';
     return '<div class="media-item">' +
       '<div class="media-item-body">' + previewBadge +
       '<div class="media-title">📄 ' + h(m.title) + '</div>' +
