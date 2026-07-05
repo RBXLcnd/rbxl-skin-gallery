@@ -1148,6 +1148,21 @@ async function requirePU(req, res) {
   return user;
 }
 
+// Same as requirePU but also blocks incomplete profiles from using protected features
+async function requirePUComplete(req, res) {
+  const user = await requirePU(req, res);
+  if (!user) return null;
+  if (!user.displayName || !user.age || !user.gender || !user.platform) {
+    res.status(403).json({ error: 'Profile incomplete. Please complete your profile first.' });
+    return null;
+  }
+  if (user.age < 18) {
+    res.status(403).json({ error: 'You must be 18 or older to use Partner Match.' });
+    return null;
+  }
+  return user;
+}
+
 // Exchange Discord code for access token
 async function discordTokenExchange(code) {
   const body = new URLSearchParams({
@@ -1252,7 +1267,7 @@ app.patch('/api/partner/me', async (req, res) => {
   const { displayName, robloxUsername, bio, age, gender, platform, avatarChoice } = req.body;
   if (displayName  !== undefined) user.displayName    = displayName.trim().slice(0, 30);
   if (bio          !== undefined) user.bio            = bio.trim().slice(0, 200);
-  if (age          !== undefined) user.age            = Math.min(99, Math.max(13, parseInt(age) || 13));
+  if (age          !== undefined) user.age            = Math.min(99, Math.max(18, parseInt(age) || 18));
   if (gender       !== undefined) user.gender         = gender.trim().slice(0, 20);
   if (platform     !== undefined) {
     if (!['', 'mobile', 'pc', 'both'].includes(platform)) return res.status(400).json({ error: 'Invalid platform value' });
@@ -1284,7 +1299,7 @@ app.patch('/api/partner/me', async (req, res) => {
 
 // ── Discover ─────────────────────────────────────────────────
 app.get('/api/partner/discover', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   const interactions = await PartnerRequest.find(
     { $or: [{ fromId: user.id }, { toId: user.id }] }, 'fromId toId'
   ).lean();
@@ -1299,7 +1314,7 @@ app.get('/api/partner/discover', async (req, res) => {
 
 // ── Requests ─────────────────────────────────────────────────
 app.post('/api/partner/request', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   const { toId } = req.body;
   if (!toId || toId === user.id) return res.status(400).json({ error: 'Invalid target' });
   const target = await PartnerUser.findOne({ id: toId });
@@ -1318,7 +1333,7 @@ app.post('/api/partner/request', async (req, res) => {
 });
 
 app.get('/api/partner/requests/inbox', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   const requests = await PartnerRequest.find({ toId: user.id, status: 'pending' }).sort({ createdAt: -1 }).lean();
   const senders = await PartnerUser.find({ id: { $in: requests.map(r => r.fromId) } }).lean();
   const sMap = {}; senders.forEach(u => { sMap[u.id] = u; });
@@ -1326,7 +1341,7 @@ app.get('/api/partner/requests/inbox', async (req, res) => {
 });
 
 app.post('/api/partner/request/:id/respond', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   const { accept } = req.body;
   const request = await PartnerRequest.findOne({ id: req.params.id, toId: user.id, status: 'pending' });
   if (!request) return res.status(404).json({ error: 'Request not found or already responded' });
@@ -1347,7 +1362,7 @@ async function verifyChatAccess(userId, cid) {
 }
 
 app.get('/api/partner/chats', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   const accepted = await PartnerRequest.find({
     $or: [{ fromId: user.id }, { toId: user.id }], status: 'accepted'
   }).lean();
@@ -1365,14 +1380,14 @@ app.get('/api/partner/chats', async (req, res) => {
 });
 
 app.get('/api/partner/chat/:chatId/messages', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   if (!await verifyChatAccess(user.id, req.params.chatId)) return res.status(403).json({ error: 'Forbidden' });
   const msgs = await PartnerMessage.find({ chatId: req.params.chatId }).sort({ createdAt: 1 }).limit(200).lean();
   res.json(msgs.map(m => ({ id: m.id, fromId: m.fromId, text: m.text, createdAt: m.createdAt, own: m.fromId === user.id })));
 });
 
 app.post('/api/partner/chat/:chatId/messages', async (req, res) => {
-  const user = await requirePU(req, res); if (!user) return;
+  const user = await requirePUComplete(req, res); if (!user) return;
   if (!await verifyChatAccess(user.id, req.params.chatId)) return res.status(403).json({ error: 'Forbidden' });
   const { text } = req.body;
   if (!text?.trim()) return res.status(400).json({ error: 'Empty message' });
@@ -1414,7 +1429,7 @@ app.delete('/api/admin/partner-users/:id', adminAuth, async (req, res) => {
 
 
 app.get('/api/partner/user/:id', async (req, res) => {
-  const me = await requirePU(req, res); if (!me) return;
+  const me = await requirePUComplete(req, res); if (!me) return;
   const user = await PartnerUser.findOne({ id: req.params.id }).lean();
   if (!user || !user.displayName) return res.status(404).json({ error: 'User not found' });
   res.json(publicPU(user, me.id));
