@@ -307,17 +307,26 @@
       <input class="form-input" id="ob-roblox" placeholder="Your Roblox username" maxlength="20">
     </div>
     <div class="form-group">
-      <label class="form-label">Age <span style="color:var(--hint);font-weight:400">(minimum 13)</span></label>
+      <label class="form-label">Age <span style="color:var(--danger)">*</span> <span style="color:var(--hint);font-weight:400">(minimum 13)</span></label>
       <input class="form-input" id="ob-age" type="number" placeholder="e.g. 17" min="13" max="99">
     </div>
     <div class="form-group">
-      <label class="form-label">Gender</label>
+      <label class="form-label">Gender <span style="color:var(--danger)">*</span></label>
       <select class="form-select" id="ob-gender">
-        <option value="">Prefer not to say</option>
+        <option value="">Select...</option>
         <option value="Male">Male</option>
         <option value="Female">Female</option>
         <option value="Non-binary">Non-binary</option>
         <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Do you play on Mobile or PC (Studio)? <span style="color:var(--danger)">*</span></label>
+      <select class="form-select" id="ob-platform">
+        <option value="">Select...</option>
+        <option value="mobile">📱 Mobile</option>
+        <option value="pc">💻 PC (Studio)</option>
+        <option value="both">🔀 Both</option>
       </select>
     </div>
     <div class="form-group">
@@ -405,17 +414,26 @@
       <input class="form-input" id="edit-roblox" maxlength="20">
     </div>
     <div class="form-group">
-      <label class="form-label">Age</label>
+      <label class="form-label">Age <span style="color:var(--danger)">*</span></label>
       <input class="form-input" id="edit-age" type="number" min="13" max="99">
     </div>
     <div class="form-group">
-      <label class="form-label">Gender</label>
+      <label class="form-label">Gender <span style="color:var(--danger)">*</span></label>
       <select class="form-select" id="edit-gender">
-        <option value="">Prefer not to say</option>
+        <option value="">Select...</option>
         <option value="Male">Male</option>
         <option value="Female">Female</option>
         <option value="Non-binary">Non-binary</option>
         <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Do you play on Mobile or PC (Studio)? <span style="color:var(--danger)">*</span></label>
+      <select class="form-select" id="edit-platform">
+        <option value="">Select...</option>
+        <option value="mobile">📱 Mobile</option>
+        <option value="pc">💻 PC (Studio)</option>
+        <option value="both">🔀 Both</option>
       </select>
     </div>
     <div class="form-group">
@@ -538,6 +556,7 @@ function pillsHtml(p) {
   const parts = [];
   if (p.age)            parts.push(`<span class="pill">🎂 ${p.age}</span>`);
   if (p.gender)         parts.push(`<span class="pill">⚧ ${h(p.gender)}</span>`);
+  if (p.platform)       parts.push(`<span class="pill">${p.platform==='mobile'?'📱 Mobile':p.platform==='pc'?'💻 PC':'🔀 Mobile & PC'}</span>`);
   if (p.robloxUsername) parts.push(`<span class="pill">🎮 ${h(p.robloxUsername)}</span>`);
   return parts.join('');
 }
@@ -617,12 +636,27 @@ async function init() {
     showScreen('login'); return;
   }
   ME = data;
-  if (!ME.displayName) {
+  const profileIncomplete = !ME.displayName || !ME.age || !ME.gender || !ME.platform;
+  if (profileIncomplete) {
     document.getElementById('bottom-nav').style.display = 'flex';
+    prefillOnboardIfPartial();
     showScreen('onboard');
     return;
   }
   enterApp(isNew === '1');
+}
+
+function prefillOnboardIfPartial() {
+  if (!ME) return;
+  const g = id => document.getElementById(id);
+  if (ME.displayName) g('ob-name').value = ME.displayName;
+  if (ME.robloxUsername) g('ob-roblox').value = ME.robloxUsername;
+  if (ME.age) g('ob-age').value = ME.age;
+  if (ME.gender) g('ob-gender').value = ME.gender;
+  if (ME.platform) g('ob-platform').value = ME.platform;
+  if (ME.bio) g('ob-bio').value = ME.bio;
+  countChars('ob-name','ob-name-count',30);
+  countChars('ob-bio','ob-bio-count',200);
 }
 
 function logout() {
@@ -636,22 +670,20 @@ function logout() {
 async function saveProfile(isOnboard) {
   const g  = id => document.getElementById(id);
   const pf = isOnboard ? 'ob-' : 'edit-';
-  const name   = g(pf + 'name').value.trim();
-  const roblox = g(pf + 'roblox').value.trim();
-  const age    = parseInt(g(pf + 'age').value) || null;
-  const gender = g(pf + 'gender').value;
-  const bio    = g(pf + 'bio').value.trim();
+  const name     = g(pf + 'name').value.trim();
+  const roblox   = g(pf + 'roblox').value.trim();
+  const ageRaw   = g(pf + 'age').value.trim();
+  const age      = parseInt(ageRaw) || null;
+  const gender   = g(pf + 'gender').value;
+  const platform = g(pf + 'platform').value;
+  const bio      = g(pf + 'bio').value.trim();
 
-  if (!name) {
-    if (isOnboard) g('ob-error').textContent = '❌ Display name is required.';
-    else showToast('❌ Display name is required.', 'err');
-    return;
-  }
-  if (age && age < 13) {
-    const msg = '❌ Minimum age is 13.';
-    if (isOnboard) g('ob-error').textContent = msg; else showToast(msg, 'err');
-    return;
-  }
+  const setErr = msg => { if (isOnboard) g('ob-error').textContent = msg; else showToast(msg, 'err'); };
+
+  if (!name) { setErr('❌ Display name is required.'); return; }
+  if (!ageRaw || !age || age < 13) { setErr('❌ Age is required (minimum 13).'); return; }
+  if (!gender) { setErr('❌ Please select a gender.'); return; }
+  if (!platform) { setErr('❌ Please select Mobile, PC, or Both.'); return; }
 
   const btn = isOnboard ? document.querySelector('#screen-onboard .btn-primary') : document.querySelector('#screen-profile .btn-primary');
   const origText = btn.textContent;
@@ -659,13 +691,12 @@ async function saveProfile(isOnboard) {
 
   const data = await api('/api/partner/me', {
     method: 'PATCH',
-    body: JSON.stringify({ displayName: name, robloxUsername: roblox, age, gender, bio })
+    body: JSON.stringify({ displayName: name, robloxUsername: roblox, age, gender, platform, bio })
   });
   btn.disabled = false; btn.textContent = origText;
 
   if (data.error) {
-    if (isOnboard) g('ob-error').textContent = '❌ ' + data.error;
-    else showToast('❌ ' + data.error, 'err');
+    setErr('❌ ' + data.error);
     return;
   }
   ME = { ...ME, ...data };
@@ -978,6 +1009,7 @@ async function loadProfile() {
   document.getElementById('edit-roblox').value = ME.robloxUsername || '';
   document.getElementById('edit-age').value    = ME.age || '';
   document.getElementById('edit-gender').value = ME.gender || '';
+  document.getElementById('edit-platform').value = ME.platform || '';
   document.getElementById('edit-bio').value    = ME.bio || '';
   countChars('edit-name','edit-name-count',30);
   countChars('edit-bio','edit-bio-count',200);
