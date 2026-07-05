@@ -1066,6 +1066,9 @@
   <script src="https://www.highperformanceformat.com/2e9a92debdade6b7df90305dfbf2f68c/invoke.js"></script>
 </div>
 
+<!-- 468x60 lands here on mobile (top, no scroll needed) — filled in by script below -->
+<div class="ad-bottom" id="ad-468-mobile-slot" style="display:none"></div>
+
 <div class="page-layout">
   <div class="sidebar-ad">
     <script>
@@ -1268,19 +1271,28 @@
   <div class="sidebar-ad"></div>
 </div>
 
-<!-- Ad Bottom: 468x60 -->
-<div class="ad-bottom">
-  <script>
-    atOptions = {
-      'key' : '4487882329d420acf045e17e8ffcecd9',
-      'format' : 'iframe',
-      'height' : 60,
-      'width' : 468,
-      'params' : {}
-    };
-  </script>
-  <script src="https://www.highperformanceformat.com/4487882329d420acf045e17e8ffcecd9/invoke.js"></script>
-</div>
+<!-- 468x60 lands here on desktop (bottom) — filled in by script below -->
+<div class="ad-bottom" id="ad-468-desktop-slot"></div>
+
+<script>
+(function() {
+  var isMobile = window.matchMedia('(max-width: 740px)').matches;
+  var slotId = isMobile ? 'ad-468-mobile-slot' : 'ad-468-desktop-slot';
+  var otherId = isMobile ? 'ad-468-desktop-slot' : 'ad-468-mobile-slot';
+  var other = document.getElementById(otherId);
+  if (other) other.remove();
+  var slot = document.getElementById(slotId);
+  if (!slot) return;
+  slot.style.display = 'flex';
+  var opts = document.createElement('script');
+  opts.textContent = "atOptions = {'key':'4487882329d420acf045e17e8ffcecd9','format':'iframe','height':60,'width':468,'params':{}};";
+  slot.appendChild(opts);
+  var loader = document.createElement('script');
+  loader.src = 'https://www.highperformanceformat.com/4487882329d420acf045e17e8ffcecd9/invoke.js';
+  slot.appendChild(loader);
+})();
+</script>
+
 
 <!-- Edit Description Modal -->
 <div class="modal-overlay" id="edit-overlay">
