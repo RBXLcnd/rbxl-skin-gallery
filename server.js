@@ -109,6 +109,7 @@ const partnerUserSchema = new mongoose.Schema({
   bio:            { type: String, default: '' },
   age:            { type: Number, default: null },
   gender:         { type: String, default: '' },
+  platform:       { type: String, enum: ['', 'mobile', 'pc', 'both'], default: '' },
   requestCredits: { type: Number, default: 4 },
   requestsToday:  { type: Number, default: 0 },
   requestsReset:  { type: String, default: '' },
@@ -1090,7 +1091,7 @@ function publicPU(u, selfId) {
     id: u.id, displayName: u.displayName,
     avatar: resolvedAvatar, discordTag: u.discordTag,
     robloxUsername: u.robloxUsername, bio: u.bio,
-    age: u.age, gender: u.gender,
+    age: u.age, gender: u.gender, platform: u.platform,
     avatarChoice: u.avatarChoice, hasRobloxAvatar: !!u.robloxAvatar,
     lastSeen: u.lastSeen, isSelf,
     ...(isSelf ? { inviteCode: u.inviteCode, invitedCount: u.invitedCount || 0, discordAvatar: u.avatar, robloxAvatarUrl: u.robloxAvatar || '' } : {})
@@ -1207,11 +1208,15 @@ app.get('/api/partner/me', async (req, res) => {
 
 app.patch('/api/partner/me', async (req, res) => {
   const user = await requirePU(req, res); if (!user) return;
-  const { displayName, robloxUsername, bio, age, gender, avatarChoice } = req.body;
+  const { displayName, robloxUsername, bio, age, gender, platform, avatarChoice } = req.body;
   if (displayName  !== undefined) user.displayName    = displayName.trim().slice(0, 30);
   if (bio          !== undefined) user.bio            = bio.trim().slice(0, 200);
   if (age          !== undefined) user.age            = Math.min(99, Math.max(13, parseInt(age) || 13));
   if (gender       !== undefined) user.gender         = gender.trim().slice(0, 20);
+  if (platform     !== undefined) {
+    if (!['', 'mobile', 'pc', 'both'].includes(platform)) return res.status(400).json({ error: 'Invalid platform value' });
+    user.platform = platform;
+  }
   if (robloxUsername !== undefined) {
     const trimmed = robloxUsername.trim().slice(0, 20);
     if (trimmed !== user.robloxUsername) {
