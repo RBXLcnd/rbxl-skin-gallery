@@ -5,14 +5,27 @@ const https = require('https');
 const http = require('http');
 const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
+const cookieParser = require('cookie-parser');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
+// Needed so req.ip / x-forwarded-for reflect the real client IP when the
+// app runs behind a reverse proxy / hosting platform load balancer.
+app.set('trust proxy', true);
+
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '50mb' }));
+app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Returns the best-effort real client IP (first hop in X-Forwarded-For).
+function getClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (fwd) return fwd.split(',')[0].trim();
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
 
 // ─── Schemas ──────────────────────────────────────────────────
 const skinSchema = new mongoose.Schema({
@@ -82,6 +95,36 @@ const userSchema = new mongoose.Schema({
 }, { strict: true });
 const User = mongoose.model('User', userSchema);
 
+// ─── Invite Redemption Log (anti-abuse for Files & Videos invites) ────
+// One row per successful redemption. Used to (a) block the same invite
+// code from being redeemed more than once from the same IP, and (b) cap
+// how many credited invites a single referrer can rack up per day.
+const inviteRedemptionSchema = new mongoose.Schema({
+  code:             { type: String, required: true },  // invite code that was redeemed
+  ip:               { type: String, required: true },  // redeemer's IP
+  sid:              { type: String, required: true },  // redeemer's session id
+  inviterSessionId: { type: String, required: true },
+  createdAt:        { type: Date, default: Date.now }
+});
+inviteRedemptionSchema.index({ code: 1, ip: 1 });
+inviteRedemptionSchema.index({ inviterSessionId: 1, createdAt: 1 });
+const InviteRedemption = mongoose.model('InviteRedemption', inviteRedemptionSchema);
+
+const MAX_CREDITED_INVITES_PER_DAY = 5; // per referrer
+
+// Discord snowflake IDs encode a creation timestamp (ms since the Discord
+// epoch). Used to reject brand-new throwaway accounts on invite credit.
+const DISCORD_EPOCH = 1420070400000;
+function discordIdToTimestamp(discordId) {
+  try {
+    const id = BigInt(discordId);
+    return Number(id >> 22n) + DISCORD_EPOCH;
+  } catch {
+    return null;
+  }
+}
+const DISCORD_MIN_ACCOUNT_AGE_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+
 // ─── Media Schema (videos & files) ────────────────────────────
 const mediaSchema = new mongoose.Schema({
   id:          { type: String, required: true, unique: true },
@@ -131,6 +174,19 @@ const partnerUserSchema = new mongoose.Schema({
 });
 const PartnerUser = mongoose.model('PartnerUser', partnerUserSchema);
 
+// Log of credited Discord Partner Match invites — same anti-abuse purpose
+// as InviteRedemption above (IP dedup + daily cap per referrer).
+const partnerInviteRedemptionSchema = new mongoose.Schema({
+  refCode:          { type: String, required: true },
+  ip:               { type: String, required: true },
+  discordId:        { type: String, required: true },
+  inviterId:        { type: String, required: true },
+  createdAt:        { type: Date, default: Date.now }
+});
+partnerInviteRedemptionSchema.index({ refCode: 1, ip: 1 });
+partnerInviteRedemptionSchema.index({ inviterId: 1, createdAt: 1 });
+const PartnerInviteRedemption = mongoose.model('PartnerInviteRedemption', partnerInviteRedemptionSchema);
+
 const partnerRequestSchema = new mongoose.Schema({
   id:        { type: String, required: true, unique: true },
   fromId:    { type: String, required: true },
@@ -153,10 +209,29 @@ const PartnerMessage = mongoose.model('PartnerMessage', partnerMessageSchema);
 
 // ─── Session middleware ────────────────────────────────────────
 // Gives every browser a unique session ID via cookie
+const SESSION_COOKIE = 'rbxl_sid';
+
 function getSession(req, res) {
-  let sid = req.headers['x-session-id']; // sent by frontend
+  // The httpOnly cookie is the source of truth once it exists — it can't be
+  // cleared via localStorage.clear() and survives across tabs/reloads, so it
+  // closes the "wipe localStorage to look like a new person" loophole.
+  const cookieSid = req.cookies && req.cookies[SESSION_COOKIE];
+  if (cookieSid) return cookieSid;
+
+  // No cookie yet: fall back to the legacy client-supplied header so
+  // existing users (who already had localStorage state) keep their
+  // unlocked/invite status, then immediately pin it to a cookie.
+  let sid = req.headers['x-session-id'];
   if (!sid || sid === 'undefined' || sid === 'null') {
     sid = uuidv4();
+  }
+  if (res && typeof res.cookie === 'function') {
+    res.cookie(SESSION_COOKIE, sid, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      maxAge: 10 * 365 * 24 * 60 * 60 * 1000 // 10 years
+    });
   }
   return sid;
 }
@@ -753,8 +828,9 @@ app.post('/api/invite/redeem', async (req, res) => {
   const sid = getSession(req, res);
   const { code } = req.body;
   if (!code?.trim()) return res.status(400).json({ error: 'Invite code required' });
+  const normalizedCode = code.trim().toUpperCase();
 
-  const inviter = await User.findOne({ inviteCode: code.trim().toUpperCase() });
+  const inviter = await User.findOne({ inviteCode: normalizedCode });
   if (!inviter) return res.status(404).json({ error: 'Invalid invite code' });
   if (inviter.sessionId === sid) return res.status(400).json({ error: "You can't use your own invite code" });
 
@@ -764,18 +840,41 @@ app.post('/api/invite/redeem', async (req, res) => {
   }
   if (user.invitedBy) return res.status(400).json({ error: 'You already redeemed an invite code' });
 
+  const ip = getClientIp(req);
+
+  // Block the same invite code being redeemed twice from the same network —
+  // this is what stopped a single person from farming credits by clearing
+  // their browser storage and "inviting themselves" over and over.
+  const alreadyFromIp = await InviteRedemption.findOne({ code: normalizedCode, ip });
+  if (alreadyFromIp) {
+    return res.status(400).json({ error: 'This invite link was already used from this device/network' });
+  }
+
+  // Cap how many credited invites any single referrer can earn per day,
+  // so even a distributed attempt (VPN, multiple devices) has a ceiling.
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const recentForInviter = await InviteRedemption.countDocuments({
+    inviterSessionId: inviter.sessionId,
+    createdAt: { $gte: since }
+  });
+  if (recentForInviter >= MAX_CREDITED_INVITES_PER_DAY) {
+    return res.status(429).json({ error: 'This invite code has reached its daily limit. Try again tomorrow.' });
+  }
+
   // The redeemer does NOT get unlocked just for using a code.
   // Only the inviter gets unlocked (and their count incremented).
   user.invitedBy = inviter.sessionId;
   await user.save();
 
-// Unlock the inviter + increment their count + grant partner credits
+  // Unlock the inviter + increment their count + grant partner credits
   inviter.unlocked = true;
   inviter.invitedCount = (inviter.invitedCount || 0) + 1;
   await inviter.save();
 
   // Grant +10 request credits to inviter's PartnerUser if they have an account
   await PartnerUser.updateOne({ id: inviter.sessionId }, { $inc: { requestCredits: 10 } });
+
+  await InviteRedemption.create({ code: normalizedCode, ip, sid, inviterSessionId: inviter.sessionId });
 
   res.json({ success: true, unlocked: user.unlocked });
 });
@@ -1228,12 +1327,33 @@ app.get('/api/partner/auth/callback', async (req, res) => {
         displayName: profile.global_name || profile.username || '',
         avatar: avatarUrl, inviteCode
       });
-      // Credit whoever referred this new user (+10 request credits), once
+      // Credit whoever referred this new user (+10 request credits), once —
+      // guarded against throwaway-account farming.
       const refCode = (state || '').toString().trim().toUpperCase();
       if (refCode) {
         const referrer = await PartnerUser.findOne({ inviteCode: refCode });
         if (referrer && referrer.id !== user.id) {
-          await PartnerUser.updateOne({ id: referrer.id }, { $inc: { requestCredits: 10, invitedCount: 1 } });
+          const ip = getClientIp(req);
+
+          // Reject brand-new Discord accounts (created within DISCORD_MIN_ACCOUNT_AGE_MS) —
+          // throwaway accounts made purely to farm invite credits are almost
+          // always created right before use.
+          const accountCreatedAt = discordIdToTimestamp(profile.id);
+          const isTooNew = accountCreatedAt && (Date.now() - accountCreatedAt) < DISCORD_MIN_ACCOUNT_AGE_MS;
+
+          // Same network already redeemed this ref code for a different account?
+          const alreadyFromIp = await PartnerInviteRedemption.findOne({ refCode, ip });
+
+          // Daily cap on credited invites per referrer.
+          const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+          const recentForReferrer = await PartnerInviteRedemption.countDocuments({
+            inviterId: referrer.id, createdAt: { $gte: since }
+          });
+
+          if (!isTooNew && !alreadyFromIp && recentForReferrer < MAX_CREDITED_INVITES_PER_DAY) {
+            await PartnerUser.updateOne({ id: referrer.id }, { $inc: { requestCredits: 10, invitedCount: 1 } });
+            await PartnerInviteRedemption.create({ refCode, ip, discordId: profile.id, inviterId: referrer.id });
+          }
         }
       }
     } else {
