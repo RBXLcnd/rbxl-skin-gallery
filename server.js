@@ -1239,7 +1239,7 @@ function publicPU(u, selfId) {
 }
 
 async function requirePU(req, res) {
-  const token = req.headers['x-partner-token'] || '';
+  const token = req.headers['x-partner-token'] || (req.cookies && req.cookies['pm_token']) || '';
   if (!token) { res.status(401).json({ error: 'Not logged in' }); return null; }
   const user = await PartnerUser.findOne({ id: token });
   if (!user) { res.status(401).json({ error: 'Session expired' }); return null; }
@@ -1368,7 +1368,13 @@ app.get('/api/partner/auth/callback', async (req, res) => {
       }
       await user.save();
     }
-    // Redirect to partner page with session token in URL hash (never hits server logs)
+    // Persist the partner token in a long-lived cookie so the user stays
+    // logged in across browser restarts without re-authorising with Discord.
+    res.cookie('pm_token', user.id, {
+      httpOnly: true, secure: true, sameSite: 'lax',
+      maxAge: 365 * 24 * 60 * 60 * 1000 // 1 year
+    });
+    // Redirect to partner page with session token in URL (client picks it up)
     res.redirect(`/partner?token=${user.id}&new=${isNew ? '1' : '0'}`);
   } catch (e) {
     console.error('Discord OAuth error:', e.message);
@@ -1376,6 +1382,17 @@ app.get('/api/partner/auth/callback', async (req, res) => {
   }
 });
 
+
+// ── Session restore ────────────────────────────────────────────
+// Called on page load — returns the token from the cookie so the
+// frontend can restore the session without a new Discord login.
+app.get('/api/partner/session', async (req, res) => {
+  const token = req.cookies && req.cookies['pm_token'];
+  if (!token) return res.status(401).json({ error: 'No session' });
+  const user = await PartnerUser.findOne({ id: token }).lean();
+  if (!user) return res.status(401).json({ error: 'Session expired' });
+  res.json({ token: user.id });
+});
 // ── Profile ───────────────────────────────────────────────────
 app.get('/api/partner/me', async (req, res) => {
   const user = await requirePU(req, res); if (!user) return;
