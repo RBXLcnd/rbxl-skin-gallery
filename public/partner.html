@@ -628,7 +628,16 @@ async function init() {
     history.replaceState({}, '', '/partner');
     showScreen('login'); return;
   }
-  if (!TOKEN) { showScreen('login'); return; }
+  // No token in localStorage — try to restore from the server-side cookie
+  if (!TOKEN) {
+    const session = await fetch('/api/partner/session').then(r => r.json()).catch(() => ({}));
+    if (session.token) {
+      TOKEN = session.token;
+      localStorage.setItem('partner_token', TOKEN);
+    } else {
+      showScreen('login'); return;
+    }
+  }
 
   const data = await api('/api/partner/me');
   if (data.error) {
