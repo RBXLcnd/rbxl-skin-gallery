@@ -1724,6 +1724,8 @@
     else if (action === 'adminedit') openAdminEdit(id, btn.dataset.username, btn.dataset.gender, btn.dataset.desc, btn.dataset.tags);
     else if (action === 'admindelete') adminDeleteSkin(id, btn.dataset.name);
     else if (action === 'adminDeletePartnerUser') adminDeletePartnerUser(id, btn.dataset.name);
+    else if (action === 'adminTogglePremium') adminTogglePremium(id, btn.dataset.makepremium === '1');
+    else if (action === 'adminGrantPremiumByDiscordId') adminGrantPremiumByDiscordId();
     else if (action === 'lightbox') openLightbox(btn.dataset.url, btn.dataset.name);
     else if (action === 'adminview') setAdminView(btn.dataset.view);
     else if (action === 'deletephoto') adminDeletePhoto(id);
@@ -2416,6 +2418,10 @@
       const users = await api('/api/admin/partner-users', { headers: { 'x-admin-pw': adminPw } });
       const list = Array.isArray(users) ? users : [];
 
+      html += '<div style="margin-bottom:12px">' +
+        '<button class="btn btn-sm" data-action="adminGrantPremiumByDiscordId">⭐ Atribuir Premium por Discord ID</button>' +
+        '</div>';
+
       if (!list.length) {
         html += '<div class="empty"><div class="empty-icon">💑</div><div class="empty-text">No Partner Match users yet.</div></div>';
       } else {
@@ -2431,15 +2437,20 @@
               u.gender ? h(u.gender) : ''
             ].filter(Boolean).join(' · ');
             const lastSeen = u.lastSeen ? new Date(u.lastSeen).toLocaleDateString('en-GB') : '—';
+            const premiumBadge = u.isPremium ? ' · <span style="color:gold">⭐ Premium</span>' : '';
+            const premiumBtn = u.isPremium
+              ? '<button class="btn btn-sm" data-action="adminTogglePremium" data-id="' + u.id + '" data-makepremium="0">Remover Premium</button>'
+              : '<button class="btn btn-sm" data-action="adminTogglePremium" data-id="' + u.id + '" data-makepremium="1">⭐ Tornar Premium</button>';
             return '<div class="admin-item">' +
               av +
               '<div class="admin-info">' +
                 '<div class="admin-name">' + h(u.displayName) + '</div>' +
                 '<div class="admin-sub">@' + h(u.discordTag || '—') + '</div>' +
                 (meta ? '<div class="admin-sub">' + meta + '</div>' : '') +
-                '<div class="admin-sub">Last seen: ' + lastSeen + ' · 🎟️ ' + (u.requestCredits || 0) + ' credits</div>' +
+                '<div class="admin-sub">Last seen: ' + lastSeen + ' · 🎟️ ' + (u.requestCredits || 0) + ' credits' + premiumBadge + '</div>' +
               '</div>' +
               '<div class="admin-actions">' +
+                premiumBtn +
                 '<button class="btn btn-danger btn-sm" data-action="adminDeletePartnerUser" data-id="' + u.id + '" data-name="' + h(u.displayName) + '">🗑️</button>' +
               '</div>' +
             '</div>';
@@ -2594,6 +2605,30 @@
     const data = await api('/api/admin/partner-users/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Partner user deleted', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminTogglePremium(id, makePremium) {
+    const data = await api('/api/admin/partner-users/' + id + '/premium', {
+      method: 'PATCH',
+      headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isPremium: makePremium })
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast(makePremium ? '⭐ Utilizador marcado como Premium' : 'Premium removido', 'success');
+    await refreshAdmin();
+  }
+
+  async function adminGrantPremiumByDiscordId() {
+    const discordId = prompt('ID de Discord do utilizador a marcar como Premium:');
+    if (!discordId || !discordId.trim()) return;
+    const data = await api('/api/admin/premium/grant-by-discord-id', {
+      method: 'POST',
+      headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ discordId: discordId.trim(), isPremium: true })
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('⭐ Premium atribuído', 'success');
     await refreshAdmin();
   }
 
