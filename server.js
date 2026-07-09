@@ -189,6 +189,8 @@ const partnerUserSchema = new mongoose.Schema({
   requestsReset:  { type: String, default: '' },
   inviteCode:     { type: String, unique: true, sparse: true },
   invitedCount:   { type: Number, default: 0 },
+  isPremium:      { type: Boolean, default: false },
+  premiumSince:   { type: Date, default: null },
   createdAt:      { type: Date, default: Date.now },
   lastSeen:       { type: Date, default: Date.now }
 });
@@ -1254,7 +1256,7 @@ function publicPU(u, selfId) {
     robloxUsername: u.robloxUsername, bio: u.bio,
     age: u.age, gender: u.gender, platform: u.platform,
     avatarChoice: u.avatarChoice, hasRobloxAvatar: !!u.robloxAvatar,
-    lastSeen: u.lastSeen, isSelf,
+    lastSeen: u.lastSeen, isSelf, isPremium: !!u.isPremium,
     ...(isSelf ? { inviteCode: u.inviteCode, invitedCount: u.invitedCount || 0, discordAvatar: u.avatar, robloxAvatarUrl: u.robloxAvatar || '' } : {})
   };
 }
@@ -1673,6 +1675,7 @@ app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
   const users = await PartnerUser.find().sort({ createdAt: -1 }).lean();
   res.json(users.map(u => ({
     id: u.id,
+    discordId: u.discordId,
     displayName: u.displayName || '(no name)',
     discordTag: u.discordTag,
     avatar: u.avatar,
@@ -1680,9 +1683,50 @@ app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
     age: u.age,
     gender: u.gender,
     requestCredits: u.requestCredits,
+    isPremium: !!u.isPremium,
+    premiumSince: u.premiumSince,
     createdAt: u.createdAt,
     lastSeen: u.lastSeen
   })));
+});
+
+// Toggle premium status for a Partner Match user. Body: { isPremium: true|false }
+// Also accepts marking someone premium by Discord ID directly (useful if you
+// want to grant premium from a Discord ID before they've ever logged in —
+// in that case a placeholder PartnerUser record is created so it's ready
+// the moment they do log in).
+app.patch('/api/admin/partner-users/:id/premium', adminAuth, async (req, res) => {
+  const wantPremium = !!(req.body && req.body.isPremium);
+  const user = await PartnerUser.findOne({ id: req.params.id });
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  user.isPremium = wantPremium;
+  user.premiumSince = wantPremium ? (user.premiumSince || new Date()) : null;
+  await user.save();
+  res.json({ ok: true, id: user.id, isPremium: user.isPremium, premiumSince: user.premiumSince });
+});
+
+// Grant/revoke premium by raw Discord ID (e.g. copied from Discord itself),
+// for cases where you want to set it up before the person has ever logged
+// in to the Partner Match page.
+app.post('/api/admin/premium/grant-by-discord-id', adminAuth, async (req, res) => {
+  const discordId = (req.body && req.body.discordId || '').toString().trim();
+  const wantPremium = req.body && req.body.isPremium !== false; // default true
+  if (!discordId) return res.status(400).json({ error: 'discordId is required' });
+  let user = await PartnerUser.findOne({ discordId });
+  if (!user) {
+    // Create a placeholder record keyed on discordId so premium is already
+    // active the moment this person logs in with Discord for the first time.
+    let inviteCode; let attempts = 0;
+    do { inviteCode = generateInviteCode(); attempts++; }
+    while (attempts < 5 && await PartnerUser.exists({ inviteCode }));
+    user = await PartnerUser.create({
+      id: generateId(), discordId, discordTag: '', displayName: '', inviteCode
+    });
+  }
+  user.isPremium = wantPremium;
+  user.premiumSince = wantPremium ? (user.premiumSince || new Date()) : null;
+  await user.save();
+  res.json({ ok: true, id: user.id, discordId: user.discordId, isPremium: user.isPremium });
 });
 
 app.delete('/api/admin/partner-users/:id', adminAuth, async (req, res) => {
