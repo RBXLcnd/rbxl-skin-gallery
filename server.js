@@ -1239,6 +1239,7 @@ const DISCORD_CLIENT_ID     = process.env.DISCORD_CLIENT_ID     || '';
 const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || '';
 const SITE_URL              = process.env.SITE_URL || 'http://localhost:3000';
 const DISCORD_REDIRECT      = `${SITE_URL}/api/partner/auth/callback`;
+console.log('[partner-auth] Discord redirect_uri configured as:', DISCORD_REDIRECT, '| client_id set:', !!DISCORD_CLIENT_ID, '| client_secret set:', !!DISCORD_CLIENT_SECRET);
 
 // ── Helpers ──────────────────────────────────────────────────
 function pChatId(a, b) { return [a, b].sort().join('_'); }
@@ -1326,12 +1327,21 @@ app.get('/api/partner/auth/discord', (req, res) => {
 // Step 2: Discord redirects back here with ?code=
 app.get('/api/partner/auth/callback', async (req, res) => {
   const { code, error, state } = req.query;
-  if (error || !code) return res.redirect('/partner?auth=error');
+  if (error || !code) {
+    console.error('[partner-auth] callback missing code or has error param:', { error, hasCode: !!code, redirectUsed: DISCORD_REDIRECT });
+    return res.redirect('/partner?auth=error');
+  }
   try {
     const tokens  = await discordTokenExchange(code);
-    if (tokens.error) return res.redirect('/partner?auth=error');
+    if (tokens.error) {
+      console.error('[partner-auth] token exchange failed:', tokens, '| redirect_uri sent:', DISCORD_REDIRECT, '| client_id set:', !!DISCORD_CLIENT_ID, '| client_secret set:', !!DISCORD_CLIENT_SECRET);
+      return res.redirect('/partner?auth=error');
+    }
     const profile = await discordGetUser(tokens.access_token);
-    if (!profile.id) return res.redirect('/partner?auth=error');
+    if (!profile.id) {
+      console.error('[partner-auth] failed to fetch discord profile:', profile);
+      return res.redirect('/partner?auth=error');
+    }
     const avatarUrl = profile.avatar
       ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png?size=128`
       : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
