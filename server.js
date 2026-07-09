@@ -1283,37 +1283,101 @@ async function requirePUComplete(req, res) {
   return user;
 }
 
+// ── Discord HTTP helper with rate-limit-aware retry ────────────
+// Discord sometimes returns a *global* rate limit block (code: 0,
+// "You are being blocked from accessing our API temporarily due to
+// exceeding global rate limits"). This is stricter than a normal 429 on
+// a single route — it usually means the outbound IP (shared on platforms
+// like Render) has sent too many requests recently. We respect
+// Retry-After / retry_after and back off instead of failing immediately,
+// and we log the rate-limit headers so this is easy to diagnose if it
+// keeps happening.
+function discordRequest(options, body) {
+  return new Promise((resolve, reject) => {
+    const req2 = https.request(options, r => {
+      let d = '';
+      r.on('data', c => d += c);
+      r.on('end', () => {
+        let parsed;
+        try { parsed = JSON.parse(d); } catch (e) { parsed = { parseError: true, raw: d }; }
+        resolve({
+          statusCode: r.statusCode,
+          headers: r.headers,
+          body: parsed
+        });
+      });
+    });
+    req2.on('error', reject);
+    if (body) req2.write(body);
+    req2.end();
+  });
+}
+
+async function discordRequestWithRetry(options, body, maxAttempts) {
+  maxAttempts = maxAttempts || 3;
+  let lastResult;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const result = await discordRequest(options, body);
+    lastResult = result;
+
+    const isRateLimited = result.statusCode === 429 ||
+      (result.body && (result.body.global === true || result.body.code === 0));
+
+    if (!isRateLimited) return result;
+
+    // Figure out how long Discord wants us to wait, from whichever
+    // field is present. Fall back to capped exponential backoff.
+    const retryAfterHeader = parseFloat(result.headers && result.headers['retry-after']);
+    const retryAfterBody = result.body && typeof result.body.retry_after === 'number'
+      ? result.body.retry_after
+      : null;
+    const waitSeconds = !isNaN(retryAfterHeader) ? retryAfterHeader
+      : (retryAfterBody !== null ? retryAfterBody
+      : Math.min(2 ** attempt, 30));
+
+    console.error(
+      `[partner-auth] discord rate limited (attempt ${attempt}/${maxAttempts}) — ` +
+      `status: ${result.statusCode}, waiting ${waitSeconds}s, ` +
+      `headers: { retry-after: ${result.headers && result.headers['retry-after']}, ` +
+      `x-ratelimit-remaining: ${result.headers && result.headers['x-ratelimit-remaining']}, ` +
+      `x-ratelimit-reset-after: ${result.headers && result.headers['x-ratelimit-reset-after']}, ` +
+      `cf-ray: ${result.headers && result.headers['cf-ray']} }, body: ${JSON.stringify(result.body)}`
+    );
+
+    if (attempt < maxAttempts) {
+      await new Promise(r => setTimeout(r, waitSeconds * 1000));
+    }
+  }
+  return lastResult;
+}
+
 // Exchange Discord code for access token
 async function discordTokenExchange(code) {
   const body = new URLSearchParams({
     client_id: DISCORD_CLIENT_ID, client_secret: DISCORD_CLIENT_SECRET,
     grant_type: 'authorization_code', code, redirect_uri: DISCORD_REDIRECT
   }).toString();
-  return new Promise((resolve, reject) => {
-    const req2 = https.request({
-      hostname: 'discord.com', path: '/api/oauth2/token', method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(body),
-        'User-Agent': `RBXLSkinGallery/1.0 (${SITE_URL})`
-      }
-    }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } }); });
-    req2.on('error', reject); req2.write(body); req2.end();
-  });
+  const result = await discordRequestWithRetry({
+    hostname: 'discord.com', path: '/api/oauth2/token', method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Content-Length': Buffer.byteLength(body),
+      'User-Agent': `RBXLSkinGallery/1.0 (${SITE_URL})`
+    }
+  }, body);
+  return result.body;
 }
 
 // Fetch Discord user profile
 async function discordGetUser(accessToken) {
-  return new Promise((resolve, reject) => {
-    const req2 = https.request({
-      hostname: 'discord.com', path: '/api/users/@me', method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'User-Agent': `RBXLSkinGallery/1.0 (${SITE_URL})`
-      }
-    }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } }); });
-    req2.on('error', reject); req2.end();
+  const result = await discordRequestWithRetry({
+    hostname: 'discord.com', path: '/api/users/@me', method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'User-Agent': `RBXLSkinGallery/1.0 (${SITE_URL})`
+    }
   });
+  return result.body;
 }
 
 // ── Auth: Discord OAuth2 ─────────────────────────────────────
