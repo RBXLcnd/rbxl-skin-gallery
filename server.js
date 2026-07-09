@@ -1292,7 +1292,11 @@ async function discordTokenExchange(code) {
   return new Promise((resolve, reject) => {
     const req2 = https.request({
       hostname: 'discord.com', path: '/api/oauth2/token', method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) }
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Length': Buffer.byteLength(body),
+        'User-Agent': `RBXLSkinGallery/1.0 (${SITE_URL})`
+      }
     }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } }); });
     req2.on('error', reject); req2.write(body); req2.end();
   });
@@ -1303,7 +1307,10 @@ async function discordGetUser(accessToken) {
   return new Promise((resolve, reject) => {
     const req2 = https.request({
       hostname: 'discord.com', path: '/api/users/@me', method: 'GET',
-      headers: { 'Authorization': `Bearer ${accessToken}` }
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'User-Agent': `RBXLSkinGallery/1.0 (${SITE_URL})`
+      }
     }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } }); });
     req2.on('error', reject); req2.end();
   });
