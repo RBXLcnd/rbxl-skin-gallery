@@ -2303,6 +2303,7 @@
       '<button class="filter-pill' + (adminView==='discord'?' active':'') + '" data-action="adminview" data-view="discord">🎧 Discord Partners</button>' +
       '<button class="filter-pill' + (adminView==='partnerusers'?' active':'') + '" data-action="adminview" data-view="partnerusers">💑 Partner Users</button>' +
       '<button class="filter-pill' + (adminView==='analytics'?' active':'') + '" data-action="adminview" data-view="analytics">📊 Analytics</button>' +
+      '<button class="filter-pill' + (adminView==="premium"?" active":"") + '" data-action="adminview" data-view="premium">⭐ Premium</button>' +
       '</div>';
 
     if (adminView === 'media') {
@@ -2395,6 +2396,61 @@
       }
 
       el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'premium') {
+      html += '<div class="form-card" style="margin-bottom:14px">' +
+        '<div class="form-title">⭐ Ativar Premium</div>' +
+        '<div class="form-group"><label class="form-label">Discord ID do utilizador</label>' +
+        '<input class="form-input" id="pm-discord-id" placeholder="Ex: 123456789012345678"></div>' +
+        '<div class="form-group"><label class="form-label">Meses</label>' +
+        '<input class="form-input" id="pm-months" type="number" value="1" min="1" max="24"></div>' +
+        '<button class="btn btn-primary" onclick="adminGrantPremium()">✅ Ativar Premium</button>' +
+        '</div>';
+
+      html += '<div class="form-card">' +
+        '<div class="form-title">🗑️ Revogar Premium</div>' +
+        '<div class="form-group"><label class="form-label">Discord ID do utilizador</label>' +
+        '<input class="form-input" id="pm-revoke-id" placeholder="Ex: 123456789012345678"></div>' +
+        '<button class="btn btn-danger" onclick="adminRevokePremium()">❌ Revogar Premium</button>' +
+        '</div>';
+
+      html += '<div class="form-card">' +
+        '<div class="form-title">👑 Utilizadores Premium Ativos</div>' +
+        '<div id="premium-users-list"><div class="empty"><span class="spinner"></span></div></div>' +
+        '</div>';
+
+      el.innerHTML = html;
+
+      // Load premium users list
+      (async function() {
+        const users = await api('/api/admin/partner-users', { headers: { 'x-admin-pw': adminPw } });
+        const list = Array.isArray(users) ? users : [];
+        const now = new Date();
+        const premiumUsers = list.filter(function(u) {
+          return u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > now;
+        });
+        const el2 = document.getElementById('premium-users-list');
+        if (!el2) return;
+        if (!premiumUsers.length) {
+          el2.innerHTML = '<div class="empty">Nenhum utilizador premium ativo.</div>';
+          return;
+        }
+        el2.innerHTML = premiumUsers.map(function(u) {
+          const until = new Date(u.premiumUntil);
+          const days = Math.ceil((until - now) / 86400000);
+          return '<div class="admin-item" style="margin-bottom:8px">' +
+            '<img class="admin-avatar" src="' + (u.avatar||'') + '" onerror="this.style.display='none'">' +
+            '<div class="admin-info">' +
+              '<div class="admin-name">⭐ ' + (u.displayName||'—') + '</div>' +
+              '<div class="admin-sub">Discord: ' + (u.discordId||'—') + ' · Expira em ' + days + ' dia' + (days===1?'':'s') + ' (' + until.toLocaleDateString('pt-PT') + ')</div>' +
+            '</div>' +
+            '<div class="admin-actions">' +
+              '<button class="btn btn-danger" style="font-size:11px;padding:4px 8px" onclick="adminRevokePremiumId('' + u.discordId + '')">Revogar</button>' +
+            '</div></div>';
+        }).join('');
+      })();
       return;
     }
 
@@ -2565,6 +2621,39 @@
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast(data.featured ? '⭐ Featured!' : '✖️ Unfeatured', 'success');
     await refreshAdmin(); loadSkins();
+  }
+
+  async function adminGrantPremium() {
+    const discordId = (document.getElementById('pm-discord-id').value || '').trim();
+    const months    = parseInt(document.getElementById('pm-months').value) || 1;
+    if (!discordId) { showToast('❌ Introduz o Discord ID', 'error'); return; }
+    const data = await api('/api/admin/premium/' + discordId, {
+      method: 'POST',
+      headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ months })
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('⭐ Premium ativado até ' + new Date(data.premiumUntil).toLocaleDateString('pt-PT'), 'success');
+    document.getElementById('pm-discord-id').value = '';
+    refreshAdmin();
+  }
+
+  async function adminRevokePremium() {
+    const discordId = (document.getElementById('pm-revoke-id').value || '').trim();
+    if (!discordId) { showToast('❌ Introduz o Discord ID', 'error'); return; }
+    await adminRevokePremiumId(discordId);
+    document.getElementById('pm-revoke-id').value = '';
+  }
+
+  async function adminRevokePremiumId(discordId) {
+    if (!confirm('Revogar premium de ' + discordId + '?')) return;
+    const data = await api('/api/admin/premium/' + discordId, {
+      method: 'DELETE',
+      headers: { 'x-admin-pw': adminPw }
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Premium revogado', 'success');
+    refreshAdmin();
   }
 
   async function adminDeleteSkin(id, name) {

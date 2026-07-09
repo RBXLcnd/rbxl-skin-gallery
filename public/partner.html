@@ -171,6 +171,20 @@
     .credits-summary-label { font-size: 13px; color: var(--muted); }
     .credits-summary-value { font-size: 15px; font-weight: 700; }
     .credits-summary-hint { font-size: 11px; color: var(--hint); margin-top: 4px; }
+    /* ── Premium block ── */
+    .premium-block { border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; background: linear-gradient(135deg, #1a1025 0%, #2a1040 100%); border: 1px solid #7c3aed55; }
+    .premium-block.active { background: linear-gradient(135deg, #1a1025 0%, #3b1f6e 100%); border-color: #a855f7; }
+    .premium-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .premium-title { font-family: Syne, sans-serif; font-weight: 800; font-size: 14px; color: #d8b4fe; }
+    .premium-badge { background: #7c3aed; color: #fff; font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 20px; letter-spacing: 0.5px; }
+    .premium-badge.active { background: #a855f7; }
+    .premium-desc { font-size: 12px; color: #c4b5fd; line-height: 1.5; margin-bottom: 12px; }
+    .premium-perks { display: flex; flex-direction: column; gap: 5px; margin-bottom: 14px; }
+    .premium-perk { font-size: 12px; color: #e9d5ff; display: flex; align-items: flex-start; gap: 7px; }
+    .premium-kofi-btn { display: flex; align-items: center; justify-content: center; gap: 8px; background: #ff5e5b; color: #fff; font-size: 13px; font-weight: 700; font-family: Syne, sans-serif; padding: 10px 16px; border-radius: 8px; text-decoration: none; transition: opacity 0.15s; }
+    .premium-kofi-btn:hover { opacity: 0.88; }
+    .premium-note { font-size: 11px; color: #a78bfa; margin-top: 10px; line-height: 1.5; text-align: center; }
+    .premium-active-info { font-size: 12px; color: #d8b4fe; margin-top: 4px; }
 
     /* ── Bottom nav ── */
     .bottom-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 480px; background: var(--surface); border-top: 1px solid var(--border); display: flex; z-index: 50; }
@@ -388,6 +402,32 @@
     <div class="my-name" id="my-name"></div>
     <div class="my-tag" id="my-tag"></div>
     <div class="credits-summary" id="credits-summary"></div>
+    <div class="premium-block" id="premium-block">
+      <div class="premium-header">
+        <span class="premium-title">⭐ Premium</span>
+        <span class="premium-badge" id="premium-badge">FREE</span>
+      </div>
+      <div class="premium-desc" id="premium-desc">Destaca o teu perfil e recebe notificações no Discord.</div>
+      <div class="premium-perks">
+        <div class="premium-perk">⚡ O teu perfil aparece sempre primeiro no feed</div>
+        <div class="premium-perk">🔔 DM no Discord quando alguém te enviar um pedido</div>
+        <div class="premium-perk">💚 DM quando aceitarem o teu pedido</div>
+        <div class="premium-perk">📬 DM quando o suporte responder ao teu ticket</div>
+        <div class="premium-perk">✨ Badge Premium no teu perfil</div>
+      </div>
+      <div id="premium-kofi-wrap">
+        <a class="premium-kofi-btn" href="https://ko-fi.com/uno_de_tres" target="_blank" rel="noopener">
+          ☕ Apoiar no Ko-fi
+        </a>
+        <div class="premium-note">
+          Dá o que quiseres — mínimo €1 — e depois de pagar envia o teu username do Discord em <strong>DM para o dono</strong> no Discord.<br>
+          O acesso Premium é ativado manualmente num máximo de 24h.
+        </div>
+      </div>
+      <div id="premium-active-wrap" style="display:none">
+        <div class="premium-active-info" id="premium-active-info"></div>
+      </div>
+    </div>
 
     <div class="section-title">Invite Friends</div>
     <div class="credits-summary" style="margin-bottom:20px">
@@ -1022,6 +1062,33 @@ async function loadProfile() {
   document.getElementById('edit-bio').value    = ME.bio || '';
   countChars('edit-name','edit-name-count',30);
   countChars('edit-bio','edit-bio-count',200);
+
+  // ── Premium block ─────────────────────────────────────────
+  const block  = document.getElementById('premium-block');
+  const badge  = document.getElementById('premium-badge');
+  const desc   = document.getElementById('premium-desc');
+  const kofiWrap   = document.getElementById('premium-kofi-wrap');
+  const activeWrap = document.getElementById('premium-active-wrap');
+  const activeInfo = document.getElementById('premium-active-info');
+
+  if (ME.isPremium && ME.premiumUntil) {
+    const until = new Date(ME.premiumUntil);
+    const daysLeft = Math.ceil((until - Date.now()) / 86400000);
+    block.classList.add('active');
+    badge.textContent = '⭐ PREMIUM';
+    badge.classList.add('active');
+    desc.textContent = 'O teu perfil está em destaque e recebes notificações no Discord.';
+    kofiWrap.style.display  = 'none';
+    activeWrap.style.display = 'block';
+    activeInfo.textContent = `Ativo até ${until.toLocaleDateString('pt-PT')} (${daysLeft} dia${daysLeft===1?'':'s'} restante${daysLeft===1?'':''})`;
+  } else {
+    block.classList.remove('active');
+    badge.textContent = 'FREE';
+    badge.classList.remove('active');
+    desc.textContent = 'Destaca o teu perfil e recebe notificações no Discord.';
+    kofiWrap.style.display  = 'block';
+    activeWrap.style.display = 'none';
+  }
 }
 
 // ── Boot ───────────────────────────────────────────────────────
