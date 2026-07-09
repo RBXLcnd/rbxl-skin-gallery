@@ -11,26 +11,6 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
-// ─── Safety net: never let a route hang forever ───────────────
-// Every app.get/post/put/delete/patch handler below is auto-wrapped so
-// that if a DB call throws, rejects, or times out, Express responds
-// with an error instead of leaving the request (and the frontend
-// spinner) stuck forever waiting for a reply that never comes.
-function wrapAsync(fn) {
-  return function (req, res, next) {
-    Promise.resolve(fn(req, res, next)).catch(next);
-  };
-}
-['get', 'post', 'put', 'delete', 'patch'].forEach(function (method) {
-  const original = app[method].bind(app);
-  app[method] = function (routePath, ...handlers) {
-    const wrapped = handlers.map(function (h) {
-      return typeof h === 'function' ? wrapAsync(h) : h;
-    });
-    return original(routePath, ...wrapped);
-  };
-});
-
 // Needed so req.ip / x-forwarded-for reflect the real client IP when the
 // app runs behind a reverse proxy / hosting platform load balancer.
 app.set('trust proxy', true);
@@ -189,10 +169,10 @@ const partnerUserSchema = new mongoose.Schema({
   requestsReset:  { type: String, default: '' },
   inviteCode:     { type: String, unique: true, sparse: true },
   invitedCount:   { type: Number, default: 0 },
-  isPremium:      { type: Boolean, default: false },
-  premiumSince:   { type: Date, default: null },
   createdAt:      { type: Date, default: Date.now },
-  lastSeen:       { type: Date, default: Date.now }
+  lastSeen:       { type: Date, default: Date.now },
+  isPremium:      { type: Boolean, default: false },
+  premiumUntil:   { type: Date, default: null }
 });
 const PartnerUser = mongoose.model('PartnerUser', partnerUserSchema);
 
@@ -228,6 +208,17 @@ const partnerMessageSchema = new mongoose.Schema({
 });
 partnerMessageSchema.index({ chatId: 1, createdAt: 1 });
 const PartnerMessage = mongoose.model('PartnerMessage', partnerMessageSchema);
+
+// ─── Premium Notification Queue ───────────────────────────────
+// Server.js writes here; bot.js polls and sends the DMs.
+const premiumNotifSchema = new mongoose.Schema({
+  discordId: { type: String, required: true },
+  type:      { type: String, required: true }, // 'request_received' | 'request_accepted' | 'ticket_reply'
+  text:      { type: String, required: true },
+  sent:      { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now }
+});
+const PremiumNotif = mongoose.model('PremiumNotif', premiumNotifSchema);
 
 // ─── Session middleware ────────────────────────────────────────
 // Gives every browser a unique session ID via cookie
@@ -723,6 +714,7 @@ const ticketMessageSchema = new mongoose.Schema({
 const ticketSchema = new mongoose.Schema({
   id:         { type: String, required: true, unique: true },
   sessionId:  { type: String, required: true },
+  discordId:  { type: String, default: null }, // set if user is logged in to Partner Match
   subject:    { type: String, required: true },
   message:    { type: String, required: true }, // original first message (kept for compat)
   status:     { type: String, enum: ['open','answered','closed'], default: 'open' },
@@ -740,9 +732,14 @@ app.post('/api/tickets', async (req, res) => {
   const { subject, message } = req.body;
   if (!subject?.trim() || !message?.trim()) return res.status(400).json({ error: 'Subject and message required' });
   const msgText = message.trim().slice(0, 2000);
+  // If the user is also logged into Partner Match, store their discordId
+  // so we can DM them when an admin replies (premium feature).
+  const pmToken = req.cookies && req.cookies['pm_token'];
+  const pmUser  = pmToken ? await PartnerUser.findOne({ id: pmToken }).lean() : null;
   const ticket = new Ticket({
     id: generateId(),
     sessionId: sid,
+    discordId: pmUser ? pmUser.discordId : null,
     subject: subject.trim().slice(0, 150),
     message: msgText,
     messages: [{ from: 'user', text: msgText }]
@@ -1134,6 +1131,29 @@ app.delete('/api/admin/photos/:id', adminAuth, async (req, res) => {
 });
 
 // ─── Admin: Get all tickets ───────────────────────────────────
+
+// ─── Admin: Manage Premium ────────────────────────────────────
+// POST /api/admin/premium/:discordId  { months: 1 }  — grant premium
+// DELETE /api/admin/premium/:discordId               — revoke premium
+app.post('/api/admin/premium/:discordId', adminAuth, async (req, res) => {
+  const months = Math.max(1, parseInt(req.body.months) || 1);
+  const user = await PartnerUser.findOne({ discordId: req.params.discordId });
+  if (!user) return res.status(404).json({ error: 'PartnerUser not found' });
+  const base = (user.premiumUntil && new Date(user.premiumUntil) > new Date())
+    ? new Date(user.premiumUntil) : new Date();
+  base.setMonth(base.getMonth() + months);
+  user.isPremium    = true;
+  user.premiumUntil = base;
+  await user.save();
+  res.json({ ok: true, premiumUntil: user.premiumUntil });
+});
+app.delete('/api/admin/premium/:discordId', adminAuth, async (req, res) => {
+  const user = await PartnerUser.findOne({ discordId: req.params.discordId });
+  if (!user) return res.status(404).json({ error: 'PartnerUser not found' });
+  user.isPremium = false; user.premiumUntil = null;
+  await user.save();
+  res.json({ ok: true });
+});
 app.get('/api/admin/tickets', adminAuth, async (req, res) => {
   const tickets = await Ticket.find().sort({ createdAt: -1 }).lean();
   res.json(tickets);
@@ -1151,6 +1171,16 @@ app.post('/api/admin/tickets/:id/reply', adminAuth, async (req, res) => {
   ticket.status = 'answered';
   ticket.updatedAt = new Date().toISOString();
   await ticket.save();
+  // Notify the user via Discord DM if they are premium
+  if (ticket.discordId) {
+    const pmUser = await PartnerUser.findOne({ discordId: ticket.discordId }).lean();
+    if (pmUser) {
+      queuePremiumNotif(pmUser, 'ticket_reply',
+        `📬 O teu ticket **"${ticket.subject}"** recebeu uma resposta!\n` +
+        `Vai ao site para ver a resposta:\nhttps://rbxl-skin-gallery.onrender.com`
+      ).catch(() => {});
+    }
+  }
   res.json({ success: true });
 });
 
@@ -1241,11 +1271,25 @@ const DISCORD_CLIENT_ID     = process.env.DISCORD_CLIENT_ID     || '';
 const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || '';
 const SITE_URL              = process.env.SITE_URL || 'http://localhost:3000';
 const DISCORD_REDIRECT      = `${SITE_URL}/api/partner/auth/callback`;
-console.log('[partner-auth] Discord redirect_uri configured as:', DISCORD_REDIRECT, '| client_id set:', !!DISCORD_CLIENT_ID, '| client_secret set:', !!DISCORD_CLIENT_SECRET);
 
 // ── Helpers ──────────────────────────────────────────────────
 function pChatId(a, b) { return [a, b].sort().join('_'); }
 function todayStr()    { return new Date().toISOString().slice(0, 10); }
+
+// Returns true if the user currently has an active premium subscription.
+function isPremiumActive(u) {
+  if (!u || !u.isPremium) return false;
+  if (!u.premiumUntil) return false;
+  return new Date(u.premiumUntil) > new Date();
+}
+
+// Send a Discord DM — silently swallows errors (DMs closed, user not found).
+// Queue a DM notification to be sent by bot.js (which has the Discord client).
+// Only queues if the target user is an active premium subscriber.
+async function queuePremiumNotif(targetUser, type, text) {
+  if (!isPremiumActive(targetUser) || !targetUser.discordId) return;
+  await PremiumNotif.create({ discordId: targetUser.discordId, type, text });
+}
 
 function publicPU(u, selfId) {
   const isSelf = u.id === selfId;
@@ -1256,7 +1300,8 @@ function publicPU(u, selfId) {
     robloxUsername: u.robloxUsername, bio: u.bio,
     age: u.age, gender: u.gender, platform: u.platform,
     avatarChoice: u.avatarChoice, hasRobloxAvatar: !!u.robloxAvatar,
-    lastSeen: u.lastSeen, isSelf, isPremium: !!u.isPremium,
+    lastSeen: u.lastSeen, isSelf,
+    isPremium: isPremiumActive(u),
     ...(isSelf ? { inviteCode: u.inviteCode, invitedCount: u.invitedCount || 0, discordAvatar: u.avatar, robloxAvatarUrl: u.robloxAvatar || '' } : {})
   };
 }
@@ -1294,11 +1339,11 @@ async function requirePUComplete(req, res) {
 // Retry-After / retry_after and back off instead of failing immediately,
 // and we log the rate-limit headers so this is easy to diagnose if it
 // keeps happening.
+//
 // REQUEST_TIMEOUT_MS: hard cap per outbound call to Discord. Without this,
-// if Discord's servers never respond (rather than responding fast with an
-// error), the request hangs forever and the user is left staring at an
-// infinite spinner on the Discord authorize page — this is what causes
-// that symptom, so we always bail out and reject after this many ms.
+// if Discord's servers never respond, the request hangs forever and the
+// user is left staring at an infinite spinner on the Discord authorize
+// page — so we always bail out and reject after this many ms.
 const DISCORD_REQUEST_TIMEOUT_MS = 8000;
 // Cap on total time we're willing to make the *user's browser* wait during
 // the interactive login redirect before giving up and showing the error
@@ -1435,21 +1480,12 @@ app.get('/api/partner/auth/discord', (req, res) => {
 // Step 2: Discord redirects back here with ?code=
 app.get('/api/partner/auth/callback', async (req, res) => {
   const { code, error, state } = req.query;
-  if (error || !code) {
-    console.error('[partner-auth] callback missing code or has error param:', { error, hasCode: !!code, redirectUsed: DISCORD_REDIRECT });
-    return res.redirect('/partner?auth=error');
-  }
+  if (error || !code) return res.redirect('/partner?auth=error');
   try {
     const tokens  = await discordTokenExchange(code);
-    if (tokens.error) {
-      console.error('[partner-auth] token exchange failed:', tokens, '| redirect_uri sent:', DISCORD_REDIRECT, '| client_id set:', !!DISCORD_CLIENT_ID, '| client_secret set:', !!DISCORD_CLIENT_SECRET);
-      return res.redirect('/partner?auth=error');
-    }
+    if (tokens.error) return res.redirect('/partner?auth=error');
     const profile = await discordGetUser(tokens.access_token);
-    if (!profile.id) {
-      console.error('[partner-auth] failed to fetch discord profile:', profile);
-      return res.redirect('/partner?auth=error');
-    }
+    if (!profile.id) return res.redirect('/partner?auth=error');
     const avatarUrl = profile.avatar
       ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png?size=128`
       : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
@@ -1534,7 +1570,7 @@ app.get('/api/partner/session', async (req, res) => {
 // ── Profile ───────────────────────────────────────────────────
 app.get('/api/partner/me', async (req, res) => {
   const user = await requirePU(req, res); if (!user) return;
-  res.json({ ...publicPU(user, user.id), email: user.email, requestCredits: user.requestCredits, requestsToday: user.requestsToday });
+  res.json({ ...publicPU(user, user.id), email: user.email, requestCredits: user.requestCredits, requestsToday: user.requestsToday, premiumUntil: user.premiumUntil || null });
 });
 
 app.patch('/api/partner/me', async (req, res) => {
@@ -1580,11 +1616,30 @@ app.get('/api/partner/discover', async (req, res) => {
   ).lean();
   const seenIds = new Set([user.id]);
   interactions.forEach(r => { seenIds.add(r.fromId); seenIds.add(r.toId); });
-  const others = await PartnerUser.find({
+  // Fetch candidates — premium users are boosted to the top and appear
+  // roughly 3x more often by being duplicated in the list before shuffle.
+  const now = new Date();
+  const candidates = await PartnerUser.find({
     id: { $nin: [...seenIds] },
-    displayName: { $ne: '' }      // only show complete profiles
-  }).sort({ lastSeen: -1 }).limit(100).lean();
-  res.json(others.map(u => publicPU(u, user.id)));
+    displayName: { $ne: '' }
+  }).sort({ lastSeen: -1 }).limit(200).lean();
+
+  const premium = candidates.filter(u => u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > now);
+  const regular = candidates.filter(u => !u.isPremium || !u.premiumUntil || new Date(u.premiumUntil) <= now);
+
+  // Premium users appear 3x in the pool so they surface more often,
+  // then the whole list is shuffled so it doesn't feel static.
+  const pool = [...premium, ...premium, ...premium, ...regular]
+    .sort(() => Math.random() - 0.5)
+    .slice(0, 100);
+
+  // Always put at least one premium user at the very top if available
+  if (premium.length > 0 && pool[0] && !isPremiumActive(pool[0])) {
+    const idx = pool.findIndex(u => isPremiumActive(u));
+    if (idx > 0) { const p = pool.splice(idx, 1)[0]; pool.unshift(p); }
+  }
+
+  res.json(pool.map(u => publicPU(u, user.id)));
 });
 
 // ── Requests ─────────────────────────────────────────────────
@@ -1599,11 +1654,19 @@ app.post('/api/partner/request', async (req, res) => {
   // Reset daily counter if new day
   const today = todayStr();
   if (user.requestsReset !== today) { user.requestsToday = 0; user.requestsReset = today; }
-  const creditsLeft = user.requestCredits - user.requestsToday;
-  if (creditsLeft <= 0) return res.status(429).json({ error: 'No request credits left today', creditsLeft: 0 });
-  user.requestsToday += 1;
-  await user.save();
+  // Premium users have unlimited credits — skip the check entirely
+  if (!isPremiumActive(user)) {
+    const creditsLeft = user.requestCredits - user.requestsToday;
+    if (creditsLeft <= 0) return res.status(429).json({ error: 'No request credits left today', creditsLeft: 0 });
+    user.requestsToday += 1;
+    await user.save();
+  }
   const request = await PartnerRequest.create({ id: generateId(), fromId: user.id, toId });
+  // Notify the recipient via Discord DM if they are premium
+  queuePremiumNotif(target, 'request_received',
+    `💌 **${user.displayName}** enviou-te um pedido de parceiro!\n` +
+    `Vai ao separador 📬 **Inbox** no site para aceitar ou recusar:\nhttps://rbxl-skin-gallery.onrender.com/partner`
+  ).catch(() => {});
   res.json({ ok: true, requestId: request.id, creditsLeft: user.requestCredits - user.requestsToday });
 });
 
@@ -1622,6 +1685,16 @@ app.post('/api/partner/request/:id/respond', async (req, res) => {
   if (!request) return res.status(404).json({ error: 'Request not found or already responded' });
   request.status = accept ? 'accepted' : 'rejected';
   await request.save();
+  // If accepted, notify the original sender via Discord DM if they are premium
+  if (accept) {
+    const sender = await PartnerUser.findOne({ id: request.fromId });
+    if (sender) {
+      queuePremiumNotif(sender, 'request_accepted',
+        `🎉 **${user.displayName}** aceitou o teu pedido de parceiro!\n` +
+        `Vai ao site para começar a conversar:\nhttps://rbxl-skin-gallery.onrender.com/partner`
+      ).catch(() => {});
+    }
+  }
   res.json({ ok: true, status: request.status, chatId: accept ? pChatId(request.fromId, request.toId) : null });
 });
 
@@ -1675,7 +1748,6 @@ app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
   const users = await PartnerUser.find().sort({ createdAt: -1 }).lean();
   res.json(users.map(u => ({
     id: u.id,
-    discordId: u.discordId,
     displayName: u.displayName || '(no name)',
     discordTag: u.discordTag,
     avatar: u.avatar,
@@ -1683,50 +1755,9 @@ app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
     age: u.age,
     gender: u.gender,
     requestCredits: u.requestCredits,
-    isPremium: !!u.isPremium,
-    premiumSince: u.premiumSince,
     createdAt: u.createdAt,
     lastSeen: u.lastSeen
   })));
-});
-
-// Toggle premium status for a Partner Match user. Body: { isPremium: true|false }
-// Also accepts marking someone premium by Discord ID directly (useful if you
-// want to grant premium from a Discord ID before they've ever logged in —
-// in that case a placeholder PartnerUser record is created so it's ready
-// the moment they do log in).
-app.patch('/api/admin/partner-users/:id/premium', adminAuth, async (req, res) => {
-  const wantPremium = !!(req.body && req.body.isPremium);
-  const user = await PartnerUser.findOne({ id: req.params.id });
-  if (!user) return res.status(404).json({ error: 'User not found' });
-  user.isPremium = wantPremium;
-  user.premiumSince = wantPremium ? (user.premiumSince || new Date()) : null;
-  await user.save();
-  res.json({ ok: true, id: user.id, isPremium: user.isPremium, premiumSince: user.premiumSince });
-});
-
-// Grant/revoke premium by raw Discord ID (e.g. copied from Discord itself),
-// for cases where you want to set it up before the person has ever logged
-// in to the Partner Match page.
-app.post('/api/admin/premium/grant-by-discord-id', adminAuth, async (req, res) => {
-  const discordId = (req.body && req.body.discordId || '').toString().trim();
-  const wantPremium = req.body && req.body.isPremium !== false; // default true
-  if (!discordId) return res.status(400).json({ error: 'discordId is required' });
-  let user = await PartnerUser.findOne({ discordId });
-  if (!user) {
-    // Create a placeholder record keyed on discordId so premium is already
-    // active the moment this person logs in with Discord for the first time.
-    let inviteCode; let attempts = 0;
-    do { inviteCode = generateInviteCode(); attempts++; }
-    while (attempts < 5 && await PartnerUser.exists({ inviteCode }));
-    user = await PartnerUser.create({
-      id: generateId(), discordId, discordTag: '', displayName: '', inviteCode
-    });
-  }
-  user.isPremium = wantPremium;
-  user.premiumSince = wantPremium ? (user.premiumSince || new Date()) : null;
-  await user.save();
-  res.json({ ok: true, id: user.id, discordId: user.discordId, isPremium: user.isPremium });
 });
 
 app.delete('/api/admin/partner-users/:id', adminAuth, async (req, res) => {
@@ -1759,15 +1790,6 @@ app.get('/partner', (req, res) => {
 
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-
-// ─── Global error handler ──────────────────────────────────────
-// Catches anything wrapAsync forwarded via next(err) — e.g. MongoDB
-// timeouts/errors — and responds instead of leaving the request hanging.
-app.use((err, req, res, next) => {
-  console.error('Unhandled route error:', err && err.message ? err.message : err);
-  if (res.headersSent) return next(err);
-  res.status(500).json({ error: 'Server error, please try again.' });
 });
 
 // ─── Start ────────────────────────────────────────────────────
