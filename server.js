@@ -1292,6 +1292,18 @@ async function requirePUComplete(req, res) {
 // Retry-After / retry_after and back off instead of failing immediately,
 // and we log the rate-limit headers so this is easy to diagnose if it
 // keeps happening.
+// REQUEST_TIMEOUT_MS: hard cap per outbound call to Discord. Without this,
+// if Discord's servers never respond (rather than responding fast with an
+// error), the request hangs forever and the user is left staring at an
+// infinite spinner on the Discord authorize page — this is what causes
+// that symptom, so we always bail out and reject after this many ms.
+const DISCORD_REQUEST_TIMEOUT_MS = 8000;
+// Cap on total time we're willing to make the *user's browser* wait during
+// the interactive login redirect before giving up and showing the error
+// page. Keeps retries useful for short blips without turning a login click
+// into a multi-minute hang.
+const DISCORD_MAX_TOTAL_WAIT_MS = 12000;
+
 function discordRequest(options, body) {
   return new Promise((resolve, reject) => {
     const req2 = https.request(options, r => {
@@ -1308,6 +1320,9 @@ function discordRequest(options, body) {
       });
     });
     req2.on('error', reject);
+    req2.setTimeout(DISCORD_REQUEST_TIMEOUT_MS, () => {
+      req2.destroy(new Error(`discord request timed out after ${DISCORD_REQUEST_TIMEOUT_MS}ms`));
+    });
     if (body) req2.write(body);
     req2.end();
   });
@@ -1316,8 +1331,16 @@ function discordRequest(options, body) {
 async function discordRequestWithRetry(options, body, maxAttempts) {
   maxAttempts = maxAttempts || 3;
   let lastResult;
+  let elapsedWaitMs = 0;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const result = await discordRequest(options, body);
+    let result;
+    try {
+      result = await discordRequest(options, body);
+    } catch (e) {
+      console.error(`[partner-auth] discord request error (attempt ${attempt}/${maxAttempts}):`, e.message);
+      if (attempt === maxAttempts) throw e;
+      continue; // move straight to next attempt, no extra wait on network/timeout errors
+    }
     lastResult = result;
 
     const isRateLimited = result.statusCode === 429 ||
@@ -1331,21 +1354,33 @@ async function discordRequestWithRetry(options, body, maxAttempts) {
     const retryAfterBody = result.body && typeof result.body.retry_after === 'number'
       ? result.body.retry_after
       : null;
-    const waitSeconds = !isNaN(retryAfterHeader) ? retryAfterHeader
+    let waitSeconds = !isNaN(retryAfterHeader) ? retryAfterHeader
       : (retryAfterBody !== null ? retryAfterBody
       : Math.min(2 ** attempt, 30));
 
     console.error(
       `[partner-auth] discord rate limited (attempt ${attempt}/${maxAttempts}) — ` +
-      `status: ${result.statusCode}, waiting ${waitSeconds}s, ` +
+      `status: ${result.statusCode}, wants ${waitSeconds}s, ` +
       `headers: { retry-after: ${result.headers && result.headers['retry-after']}, ` +
       `x-ratelimit-remaining: ${result.headers && result.headers['x-ratelimit-remaining']}, ` +
       `x-ratelimit-reset-after: ${result.headers && result.headers['x-ratelimit-reset-after']}, ` +
       `cf-ray: ${result.headers && result.headers['cf-ray']} }, body: ${JSON.stringify(result.body)}`
     );
 
+    // Don't let the user's browser hang forever waiting on a redirect.
+    // If honoring the full wait would blow our total time budget, stop
+    // retrying now and let the caller fail fast with a clear error
+    // instead of leaving the Discord authorize page spinning.
+    const remainingBudgetMs = DISCORD_MAX_TOTAL_WAIT_MS - elapsedWaitMs;
+    if (remainingBudgetMs <= 0) {
+      console.error('[partner-auth] giving up on retries — time budget exhausted, failing fast');
+      return result;
+    }
+    const actualWaitMs = Math.min(waitSeconds * 1000, remainingBudgetMs);
+
     if (attempt < maxAttempts) {
-      await new Promise(r => setTimeout(r, waitSeconds * 1000));
+      await new Promise(r => setTimeout(r, actualWaitMs));
+      elapsedWaitMs += actualWaitMs;
     }
   }
   return lastResult;
