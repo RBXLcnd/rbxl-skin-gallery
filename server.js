@@ -1133,12 +1133,30 @@ app.delete('/api/admin/photos/:id', adminAuth, async (req, res) => {
 // ─── Admin: Get all tickets ───────────────────────────────────
 
 // ─── Admin: Manage Premium ────────────────────────────────────
+// GET /api/admin/premium/search?q=... — search partner users by name/tag/id
+app.get('/api/admin/premium/search', adminAuth, async (req, res) => {
+  const q = (req.query.q || '').trim();
+  if (!q) return res.json([]);
+  const users = await PartnerUser.find({
+    $or: [
+      { discordId: q },
+      { discordTag: { $regex: q, $options: 'i' } },
+      { displayName: { $regex: q, $options: 'i' } }
+    ]
+  }).limit(10).lean();
+  res.json(users.map(u => ({ id: u.id, discordId: u.discordId, discordTag: u.discordTag, displayName: u.displayName, avatar: u.avatar, isPremium: u.isPremium, premiumUntil: u.premiumUntil })));
+});
+
 // POST /api/admin/premium/:discordId  { months: 1 }  — grant premium
 // DELETE /api/admin/premium/:discordId               — revoke premium
 app.post('/api/admin/premium/:discordId', adminAuth, async (req, res) => {
   const months = Math.max(1, parseInt(req.body.months) || 1);
-  const user = await PartnerUser.findOne({ discordId: req.params.discordId });
-  if (!user) return res.status(404).json({ error: 'PartnerUser not found' });
+  const query = req.params.discordId;
+  // Try discordId first, then discordTag (username#1234 or username), then displayName
+  const user = await PartnerUser.findOne({ discordId: query })
+    || await PartnerUser.findOne({ discordTag: { $regex: new RegExp('^' + query, 'i') } })
+    || await PartnerUser.findOne({ displayName: { $regex: new RegExp('^' + query + '$', 'i') } });
+  if (!user) return res.status(404).json({ error: 'User not found. Try their Discord ID (numbers only), Discord tag, or display name.' });
   const base = (user.premiumUntil && new Date(user.premiumUntil) > new Date())
     ? new Date(user.premiumUntil) : new Date();
   base.setMonth(base.getMonth() + months);
