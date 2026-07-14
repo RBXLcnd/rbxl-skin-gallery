@@ -2420,7 +2420,7 @@
 
       html += '<div style="margin-bottom:12px">' +
         '<div style="display:flex;gap:8px;margin-bottom:8px">' +
-        '<input class="form-input" id="pm-search" placeholder="Search by name, tag or Discord ID..." onkeydown="if(event.key==='Enter')premiumSearch()" style="flex:1">' +
+        '<input class="form-input" id="pm-search" placeholder="Search by name, tag or Discord ID..." onkeydown="if(event.key===&quot;Enter&quot;)premiumSearch()" style="flex:1">' +
         '<button class="btn btn-primary btn-sm" onclick="premiumSearch()">🔍 Search</button>' +
         '</div>' +
         '<div id="pm-search-results"></div>' +
@@ -2653,14 +2653,14 @@
       const isPrem = u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > new Date();
       const until  = isPrem ? new Date(u.premiumUntil).toLocaleDateString('en-GB') : null;
       return '<div class="admin-item" style="margin-bottom:8px;padding:8px;background:var(--surface2);border-radius:8px">' +
-        (u.avatar ? '<img class="admin-avatar" src="' + u.avatar + '" onerror="this.style.display='none'">' : '') +
+        (u.avatar ? '<img class="admin-avatar" src="' + u.avatar + '" onerror="this.style.display=&quot;none&quot;">' : '') +
         '<div class="admin-info">' +
           '<div class="admin-name">' + (u.displayName||'—') + (isPrem ? ' ⭐' : '') + '</div>' +
           '<div class="admin-sub">' + (u.discordTag ? '@'+u.discordTag : '') + ' · ID: ' + u.discordId + (until ? ' · Premium until ' + until : '') + '</div>' +
         '</div>' +
         '<div class="admin-actions" style="display:flex;gap:6px">' +
-          '<button class="btn btn-sm btn-primary" onclick="adminDoGrantPremium('' + u.discordId + '')">⭐ Grant</button>' +
-          (isPrem ? '<button class="btn btn-sm btn-danger" onclick="adminRevokePremiumId('' + u.discordId + '')">Revoke</button>' : '') +
+          '<button class="btn btn-sm btn-primary" onclick="adminDoGrantPremium(&quot;' + u.discordId + '&quot;)">⭐ Grant</button>' +
+          (isPrem ? '<button class="btn btn-sm btn-danger" onclick="adminRevokePremiumId(&quot;' + u.discordId + '&quot;)">Revoke</button>' : '') +
         '</div></div>';
     }).join('');
   }
