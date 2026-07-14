@@ -724,6 +724,18 @@ function enterApp(showWelcome) {
 function renderCreditsBar(containerId) {
   const el = document.getElementById(containerId);
   if (!el || !ME) return;
+
+  if (ME.isPremium) {
+    el.style.display = '';
+    el.innerHTML = `
+      <div class="credits-bar-top">
+        <span class="credits-label">🎟️ Daily Requests</span>
+        <span class="credits-count">⭐ Unlimited</span>
+      </div>
+      <div class="credits-track"><div class="credits-fill" style="width:100%"></div></div>`;
+    return;
+  }
+
   const total = ME.requestCredits || 0;
   const used  = ME.requestsToday || 0;
   const left  = Math.max(0, total - used);
@@ -768,7 +780,7 @@ function renderDiscover() {
   }
   const p = discoverPool[discoverIdx];
   const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
-  const noCredits = left === 0;
+  const noCredits = !ME.isPremium && left === 0;
   el.innerHTML = `
     <div class="discover-counter">${discoverIdx + 1} of ${discoverPool.length} people</div>
     <div class="profile-card">
@@ -798,10 +810,10 @@ async function sendRequest(toId) {
     if (btn) { btn.disabled = false; btn.innerHTML = '💌 Send Request'; }
     return;
   }
-  ME.requestsToday = (ME.requestsToday || 0) + 1;
+  if (!ME.isPremium) ME.requestsToday = (ME.requestsToday || 0) + 1;
   renderCreditsBar('credits-bar-discover');
   const left = data.creditsLeft;
-  showToast(`✅ Request sent! ${left} credit${left !== 1 ? 's' : ''} left today.`, 'ok');
+  showToast(left === null ? '✅ Request sent!' : `✅ Request sent! ${left} credit${left !== 1 ? 's' : ''} left today.`, 'ok');
   discoverIdx++;
   renderDiscover();
 }
@@ -958,6 +970,7 @@ async function viewPublicProfile(userId, from) {
   }
 
   const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
+  const noCredits = !ME.isPremium && left === 0;
   const isSelf = p.id === (ME && ME.id);
   document.getElementById('pub-profile-content').innerHTML = `
     ${p.avatar ? `<img class="pub-profile-avatar" src="${h(p.avatar)}" onerror="this.style.display='none'">` : `<div class="pub-profile-avatar" style="display:flex;align-items:center;justify-content:center;font-size:28px;background:var(--surface2)">👤</div>`}
@@ -965,8 +978,8 @@ async function viewPublicProfile(userId, from) {
     ${p.discordTag ? `<div class="pub-profile-tag">@${h(p.discordTag)}</div>` : ''}
     <div class="pub-profile-pills">${pillsHtml(p)}</div>
     ${p.bio ? `<div class="pub-profile-bio">${h(p.bio)}</div>` : `<div class="pub-profile-bio" style="color:var(--hint)">No bio.</div>`}
-    ${!isSelf ? `<button class="btn btn-like btn-full" onclick="sendRequest('${h(p.id)}')" ${left === 0 ? 'disabled' : ''}>
-      ${left === 0 ? '🚫 No credits left today' : '💌 Send Partner Request'}
+    ${!isSelf ? `<button class="btn btn-like btn-full" onclick="sendRequest('${h(p.id)}')" ${noCredits ? 'disabled' : ''}>
+      ${noCredits ? '🚫 No credits left today' : '💌 Send Partner Request'}
     </button>` : `<div style="text-align:center;color:var(--muted);font-size:13px">This is you 👋</div>`}
     <div style="margin-top:10px;text-align:center">
       <button class="btn btn-ghost btn-sm" onclick="navTo('${pubProfileFrom}')">← Back</button>
@@ -982,16 +995,25 @@ async function loadProfile() {
   if (ME.avatar) { av.src = ME.avatar; av.style.display = 'block'; } else av.style.display = 'none';
   document.getElementById('my-name').textContent = ME.displayName || 'Your Profile';
   document.getElementById('my-tag').textContent = ME.discordTag ? '@' + ME.discordTag : '';
-  const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
   const midnight = new Date(); midnight.setHours(24,0,0,0);
   const minsLeft = Math.round((midnight - Date.now()) / 60000);
   const resetIn = minsLeft > 60 ? Math.ceil(minsLeft/60) + 'h' : minsLeft + 'min';
-  document.getElementById('credits-summary').innerHTML = `
-    <div class="credits-summary-row">
-      <span class="credits-summary-label">🎟️ Request credits today</span>
-      <span class="credits-summary-value" style="color:${left===0?'var(--danger)':left<=2?'var(--warn)':'var(--like)'}">${left} / ${ME.requestCredits||0}</span>
-    </div>
-    <div class="credits-summary-hint">Resets in ${resetIn} · Invite friends to earn +10 credits each</div>`;
+  if (ME.isPremium) {
+    document.getElementById('credits-summary').innerHTML = `
+      <div class="credits-summary-row">
+        <span class="credits-summary-label">🎟️ Request credits today</span>
+        <span class="credits-summary-value" style="color:var(--like)">⭐ Unlimited</span>
+      </div>
+      <div class="credits-summary-hint">Premium members never run out of request credits</div>`;
+  } else {
+    const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
+    document.getElementById('credits-summary').innerHTML = `
+      <div class="credits-summary-row">
+        <span class="credits-summary-label">🎟️ Request credits today</span>
+        <span class="credits-summary-value" style="color:${left===0?'var(--danger)':left<=2?'var(--warn)':'var(--like)'}">${left} / ${ME.requestCredits||0}</span>
+      </div>
+      <div class="credits-summary-hint">Resets in ${resetIn} · Invite friends to earn +10 credits each</div>`;
+  }
 
   const inviteUrl = ME.inviteCode ? (location.origin + '/partner?ref=' + ME.inviteCode) : '';
   document.getElementById('my-invite-link').value = inviteUrl;
