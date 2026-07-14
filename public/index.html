@@ -2444,8 +2444,8 @@
             const lastSeen = u.lastSeen ? new Date(u.lastSeen).toLocaleDateString('en-GB') : '—';
             const premiumBadge = u.isPremium ? ' · <span style="color:gold">⭐ Premium</span>' : '';
             const premiumBtn = u.isPremium
-              ? '<button class="btn btn-sm" data-action="adminTogglePremium" data-id="' + u.id + '" data-makepremium="0">Remover Premium</button>'
-              : '<button class="btn btn-sm" data-action="adminTogglePremium" data-id="' + u.id + '" data-makepremium="1">⭐ Tornar Premium</button>';
+              ? '<button class="btn btn-sm" data-action="adminTogglePremium" data-id="' + u.id + '" data-makepremium="0">Remove Premium</button>'
+              : '<button class="btn btn-sm" data-action="adminTogglePremium" data-id="' + u.id + '" data-makepremium="1">⭐ Grant Premium</button>';
             return '<div class="admin-item">' +
               av +
               '<div class="admin-info">' +
@@ -2614,14 +2614,31 @@
   }
 
   async function adminTogglePremium(id, makePremium) {
+    let months = 1;
+    if (makePremium) {
+      const input = prompt('How many months of Premium?', '1');
+      if (input === null) return; // cancelled
+      months = Math.max(1, parseInt(input) || 1);
+    }
     const data = await api('/api/admin/partner-users/' + id + '/premium', {
       method: 'PATCH',
       headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isPremium: makePremium })
+      body: JSON.stringify({ isPremium: makePremium, months })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    showToast(makePremium ? '⭐ Utilizador marcado como Premium' : 'Premium removido', 'success');
+    showToast(makePremium ? '⭐ Premium granted!' : 'Premium removed', 'success');
     await refreshAdmin();
+  }
+
+  async function adminRevokePremiumId(discordId) {
+    if (!confirm('Remove Premium from this user?')) return;
+    const data = await api('/api/admin/premium/' + discordId, {
+      method: 'DELETE',
+      headers: { 'x-admin-pw': adminPw }
+    });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('Premium removed', 'success');
+    premiumSearch();
   }
 
   async function premiumSearch() {
