@@ -1768,14 +1768,37 @@ app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
     id: u.id,
     displayName: u.displayName || '(no name)',
     discordTag: u.discordTag,
+    discordId: u.discordId,
     avatar: u.avatar,
     robloxUsername: u.robloxUsername,
     age: u.age,
     gender: u.gender,
     requestCredits: u.requestCredits,
     createdAt: u.createdAt,
-    lastSeen: u.lastSeen
+    lastSeen: u.lastSeen,
+    isPremium: !!(u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > new Date()),
+    premiumUntil: u.premiumUntil || null
   })));
+});
+
+// PATCH /api/admin/partner-users/:id/premium — grant or revoke premium by internal id
+app.patch('/api/admin/partner-users/:id/premium', adminAuth, async (req, res) => {
+  const user = await PartnerUser.findOne({ id: req.params.id });
+  if (!user) return res.status(404).json({ error: 'Partner user not found' });
+  const { isPremium, months } = req.body;
+  if (isPremium) {
+    const m = Math.max(1, parseInt(months) || 1);
+    const base = (user.premiumUntil && new Date(user.premiumUntil) > new Date())
+      ? new Date(user.premiumUntil) : new Date();
+    base.setMonth(base.getMonth() + m);
+    user.isPremium    = true;
+    user.premiumUntil = base;
+  } else {
+    user.isPremium    = false;
+    user.premiumUntil = null;
+  }
+  await user.save();
+  res.json({ ok: true, isPremium: user.isPremium, premiumUntil: user.premiumUntil || null });
 });
 
 app.delete('/api/admin/partner-users/:id', adminAuth, async (req, res) => {
