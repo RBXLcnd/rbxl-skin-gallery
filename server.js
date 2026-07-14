@@ -1685,7 +1685,9 @@ app.post('/api/partner/request', async (req, res) => {
     `💌 **${user.displayName}** enviou-te um pedido de parceiro!\n` +
     `Vai ao separador 📬 **Inbox** no site para aceitar ou recusar:\nhttps://rbxl-skin-gallery.onrender.com/partner`
   ).catch(() => {});
-  res.json({ ok: true, requestId: request.id, creditsLeft: user.requestCredits - user.requestsToday });
+  // creditsLeft is null for premium users to signal "unlimited" to the frontend
+  const creditsLeft = isPremiumActive(user) ? null : (user.requestCredits - user.requestsToday);
+  res.json({ ok: true, requestId: request.id, creditsLeft });
 });
 
 app.get('/api/partner/requests/inbox', async (req, res) => {
