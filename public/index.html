@@ -2419,7 +2419,12 @@
       const list = Array.isArray(users) ? users : [];
 
       html += '<div style="margin-bottom:12px">' +
-        '<button class="btn btn-sm" data-action="adminGrantPremiumByDiscordId">⭐ Atribuir Premium por Discord ID</button>' +
+        '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+        '<input class="form-input" id="pm-search" placeholder="Search by name, tag or Discord ID..." onkeydown="if(event.key==='Enter')premiumSearch()" style="flex:1">' +
+        '<button class="btn btn-primary btn-sm" onclick="premiumSearch()">🔍 Search</button>' +
+        '</div>' +
+        '<div id="pm-search-results"></div>' +
+        '<button class="btn btn-sm" data-action="adminGrantPremiumByDiscordId" style="display:none">⭐ Grant Premium by Discord ID</button>' +
         '</div>';
 
       if (!list.length) {
@@ -2619,18 +2624,45 @@
     await refreshAdmin();
   }
 
-  async function adminGrantPremiumByDiscordId() {
-    const discordId = prompt('ID de Discord do utilizador a marcar como Premium:');
-    if (!discordId || !discordId.trim()) return;
-    const data = await api('/api/admin/premium/grant-by-discord-id', {
+  async function premiumSearch() {
+    const q = (document.getElementById('pm-search').value || '').trim();
+    if (!q) return;
+    const results = await api('/api/admin/premium/search?q=' + encodeURIComponent(q), { headers: { 'x-admin-pw': adminPw } });
+    const el = document.getElementById('pm-search-results');
+    if (!Array.isArray(results) || results.length === 0) {
+      el.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:8px 0">No users found.</div>'; return;
+    }
+    el.innerHTML = results.map(u => {
+      const isPrem = u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > new Date();
+      const until  = isPrem ? new Date(u.premiumUntil).toLocaleDateString('en-GB') : null;
+      return '<div class="admin-item" style="margin-bottom:8px;padding:8px;background:var(--surface2);border-radius:8px">' +
+        (u.avatar ? '<img class="admin-avatar" src="' + u.avatar + '" onerror="this.style.display='none'">' : '') +
+        '<div class="admin-info">' +
+          '<div class="admin-name">' + (u.displayName||'—') + (isPrem ? ' ⭐' : '') + '</div>' +
+          '<div class="admin-sub">' + (u.discordTag ? '@'+u.discordTag : '') + ' · ID: ' + u.discordId + (until ? ' · Premium until ' + until : '') + '</div>' +
+        '</div>' +
+        '<div class="admin-actions" style="display:flex;gap:6px">' +
+          '<button class="btn btn-sm btn-primary" onclick="adminDoGrantPremium('' + u.discordId + '')">⭐ Grant</button>' +
+          (isPrem ? '<button class="btn btn-sm btn-danger" onclick="adminRevokePremiumId('' + u.discordId + '')">Revoke</button>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+
+  async function adminDoGrantPremium(discordId) {
+    const months = parseInt(prompt('How many months?', '1')) || 1;
+    const data = await api('/api/admin/premium/' + discordId, {
       method: 'POST',
       headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ discordId: discordId.trim(), isPremium: true })
+      body: JSON.stringify({ months })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
-    showToast('⭐ Premium atribuído', 'success');
-    await refreshAdmin();
+    const until = new Date(data.premiumUntil).toLocaleDateString('en-GB');
+    showToast('⭐ Premium active until ' + until, 'success');
+    premiumSearch();
+    refreshAdmin();
   }
+
+  async function adminGrantPremiumByDiscordId() { premiumSearch(); }
 
   async function adminApprovePhoto(id) {
     const data = await api('/api/admin/photos/' + id + '/approve', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
