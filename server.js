@@ -39,7 +39,11 @@ const skinSchema = new mongoose.Schema({
   createdAt:   { type: String, default: () => new Date().toISOString() },
   featured:    { type: Boolean, default: false },
   copies:      { type: Number, default: 0 },
-  tags:        { type: [String], default: [] } // tag ids
+  tags:        { type: [String], default: [] }, // tag ids
+  // Cache do avatar Roblox: evita ir perguntar ao Roblox de cada vez que alguém
+  // vê esta skin. Só se atualiza quando passam mais de 24h desde a última vez.
+  cachedAvatarUrl: { type: String, default: '' },
+  cachedAvatarAt:  { type: Date, default: null }
 });
 const Skin = mongoose.model('Skin', skinSchema);
 
@@ -343,21 +347,49 @@ async function getRobloxAvatarUrl(userId) {
   return data?.data?.[0]?.imageUrl || null;
 }
 
-// ─── Avatar proxy ─────────────────────────────────────────────
+// ─── Avatar cache/redirect ─────────────────────────────────────
+// Em vez de ir sempre perguntar ao Roblox e reenviar a imagem através do
+// Render (o que consome bandwidth e é lento), guardamos o link direto da
+// imagem do Roblox durante 24h e mandamos o browser buscá-la lá diretamente.
+const AVATAR_CACHE_MS = 24 * 60 * 60 * 1000; // 24 horas
+
+function escapeRegexUsername(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 app.get('/api/avatar/:username', async (req, res) => {
   try {
-    const userId = await getRobloxUserId(req.params.username);
-    if (!userId) return res.status(404).send('User not found');
-    const avatarUrl = await getRobloxAvatarUrl(userId);
-    if (!avatarUrl) return res.status(404).send('Avatar not found');
-    const lib = avatarUrl.startsWith('https') ? https : http;
-    const imgReq = lib.get(avatarUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (imgRes) => {
-      res.setHeader('Content-Type', imgRes.headers['content-type'] || 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=3600');
-      imgRes.pipe(res);
-    });
-    imgReq.on('error', () => res.status(500).send('Failed'));
-  } catch { res.status(500).send('Error'); }
+    const username = req.params.username;
+    const skin = await Skin.findOne({ username: new RegExp(`^${escapeRegexUsername(username)}$`, 'i') });
+
+    const cacheEhFresca = skin?.cachedAvatarUrl && skin.cachedAvatarAt &&
+      (Date.now() - new Date(skin.cachedAvatarAt).getTime() < AVATAR_CACHE_MS);
+
+    if (cacheEhFresca) {
+      return res.redirect(302, skin.cachedAvatarUrl);
+    }
+
+    const userId = await getRobloxUserId(username);
+    const avatarUrl = userId ? await getRobloxAvatarUrl(userId) : null;
+
+    if (!avatarUrl) {
+      // O Roblox falhou/não respondeu — se tivermos uma versão antiga guardada, usamos essa
+      // em vez de mostrar um ícone partido.
+      if (skin?.cachedAvatarUrl) return res.redirect(302, skin.cachedAvatarUrl);
+      return res.status(404).send('Avatar not found');
+    }
+
+    if (skin) {
+      skin.cachedAvatarUrl = avatarUrl;
+      skin.cachedAvatarAt = new Date();
+      await skin.save();
+    }
+
+    res.redirect(302, avatarUrl);
+  } catch (e) {
+    console.error('Avatar resolve error:', e.message);
+    res.status(500).send('Error');
+  }
 });
 
 // ─── Helpers ──────────────────────────────────────────────────
