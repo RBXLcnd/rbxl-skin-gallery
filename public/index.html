@@ -1588,6 +1588,13 @@
     document.getElementById('btn-prev').disabled = currentIndex === 0;
     document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1;
     renderCards(display, [p], 'browse');
+
+    // Pré-carrega a imagem da skin seguinte, para o botão "seguinte" não ter de esperar
+    const proxima = pool[currentIndex + 1];
+    if (proxima && proxima.avatarUrl) {
+      const preload = new Image();
+      preload.src = proxima.avatarUrl;
+    }
   }
 
   // ── Build card (NO inline onclick with data) ──────────────────
