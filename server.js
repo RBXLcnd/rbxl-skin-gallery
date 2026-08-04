@@ -11,6 +11,24 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
+// Express 4 does NOT catch errors thrown inside async route handlers —
+// an uncaught error/rejection just makes the request hang forever with
+// no response, until the client eventually times out. Wrap every
+// app.get/post/put/patch/delete handler so errors are forwarded to the
+// error-handling middleware below instead of hanging silently.
+['get', 'post', 'put', 'patch', 'delete'].forEach(method => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map(h => {
+      if (typeof h !== 'function' || h.length === 4) return h; // leave error middleware alone
+      return (req, res, next) => {
+        Promise.resolve(h(req, res, next)).catch(next);
+      };
+    });
+    return original(routePath, ...wrapped);
+  };
+});
+
 // Needed so req.ip / x-forwarded-for reflect the real client IP when the
 // app runs behind a reverse proxy / hosting platform load balancer.
 app.set('trust proxy', true);
@@ -401,6 +419,8 @@ function normalizeGender(raw) {
 }
 
 function publicSkin(skin, sid, favourites = []) {
+  const likes = skin.likes || [];
+  const dislikes = skin.dislikes || [];
   return {
     id: skin.id,
     username: skin.username,
@@ -408,10 +428,10 @@ function publicSkin(skin, sid, favourites = []) {
     description: skin.description,
     avatarUrl: `/api/avatar/${encodeURIComponent(skin.username)}`,
     createdAt: skin.createdAt,
-    likes: skin.likes.length,
-    dislikes: skin.dislikes.length,
-    score: skin.likes.length - skin.dislikes.length,
-    voted: skin.submittedBy === sid ? 'own' : skin.likes.includes(sid) ? 'like' : skin.dislikes.includes(sid) ? 'dislike' : null,
+    likes: likes.length,
+    dislikes: dislikes.length,
+    score: likes.length - dislikes.length,
+    voted: skin.submittedBy === sid ? 'own' : likes.includes(sid) ? 'like' : dislikes.includes(sid) ? 'dislike' : null,
     favourited: favourites.includes(skin.id),
     featured: skin.featured || false,
     copies: skin.copies || 0,
@@ -1893,6 +1913,16 @@ app.get('/partner', (req, res) => {
 
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// ─── Global error handler ───────────────────────────────────────
+// Catches anything forwarded via next(err) (including the auto-wrapped
+// async routes above) and always replies with JSON instead of hanging
+// or sending an HTML error page that breaks frontend JSON parsing.
+app.use((err, req, res, next) => {
+  console.error('Unhandled route error:', err);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: err && err.message ? err.message : 'Internal server error' });
 });
 
 // ─── Start ────────────────────────────────────────────────────
