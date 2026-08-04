@@ -1505,28 +1505,60 @@
   }
 
   // ── Browse ───────────────────────────────────────────────────
-  async function loadSkins() {
+  let currentPage = 0;
+  let totalPages  = 1;
+  let totalSkins  = 0;
+
+  async function loadSkins(page) {
+    page = page || 0;
     const gender = document.getElementById('filter-gender').value;
-    const sort = document.getElementById('filter-sort').value;
-    const tag = document.getElementById('filter-tag').value;
+    const sort   = document.getElementById('filter-sort').value;
+    const tag    = document.getElementById('filter-tag').value;
     document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     document.getElementById('btn-prev').disabled = true;
     document.getElementById('btn-next').disabled = true;
     document.getElementById('nav-counter').textContent = '— / —';
     let data;
     try {
-      data = await api('/api/skins?gender=' + gender + '&sort=' + sort + '&tag=' + encodeURIComponent(tag));
+      data = await api('/api/skins?gender=' + gender + '&sort=' + sort + '&tag=' + encodeURIComponent(tag) + '&page=' + page);
     } catch (e) {
       document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon">⚠️</div><div class="empty-text">Failed to load skins. <a href="#" onclick="loadSkins();return false;">Try again</a></div></div>';
       return;
     }
-    pool = Array.isArray(data) ? data : [];
+    // Support both old array response and new paginated response
+    if (Array.isArray(data)) {
+      pool = data;
+      totalPages = 1;
+      totalSkins = data.length;
+    } else {
+      pool = data.skins || [];
+      totalPages  = data.pages || 1;
+      totalSkins  = data.total || pool.length;
+      currentPage = data.page  || 0;
+    }
+    if (document.getElementById('stat-total')) {
+      document.getElementById('stat-total').textContent = totalSkins.toLocaleString();
+    }
     currentIndex = 0;
     renderCurrent();
   }
 
   function navigate(dir) {
-    currentIndex = Math.max(0, Math.min(pool.length - 1, currentIndex + dir));
+    const newIndex = currentIndex + dir;
+    // If going past end of current page and there are more pages, load next page
+    if (newIndex >= pool.length && currentPage < totalPages - 1) {
+      loadSkins(currentPage + 1);
+      return;
+    }
+    // If going before start and on a later page, load previous page
+    if (newIndex < 0 && currentPage > 0) {
+      loadSkins(currentPage - 1).then(() => {
+        currentIndex = pool.length - 1;
+        renderCurrent();
+      });
+      return;
+    }
+    currentIndex = Math.max(0, Math.min(pool.length - 1, newIndex));
     renderCurrent();
   }
 
@@ -1541,9 +1573,11 @@
       return;
     }
     const p = pool[currentIndex];
-    counter.textContent = (currentIndex + 1) + ' / ' + pool.length;
-    document.getElementById('btn-prev').disabled = currentIndex === 0;
-    document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1;
+    const globalIndex = currentPage * 200 + currentIndex + 1;
+    const globalTotal = totalSkins || pool.length;
+    counter.textContent = globalIndex + ' / ' + globalTotal.toLocaleString();
+    document.getElementById('btn-prev').disabled = currentIndex === 0 && currentPage === 0;
+    document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1 && currentPage >= totalPages - 1;
     renderCards(display, [p], 'browse');
 
     // Pré-carrega a imagem da skin seguinte, para o botão "seguinte" não ter de esperar
