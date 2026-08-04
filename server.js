@@ -11,6 +11,11 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
+// If the connection drops, don't let queries queue up silently forever —
+// fail fast so the async wrapper below can catch and report a real error
+// instead of the request hanging until the frontend's own timeout gives up.
+mongoose.set('bufferCommands', false);
+
 // Express 4 does NOT catch errors thrown inside async route handlers —
 // an uncaught error/rejection just makes the request hang forever with
 // no response, until the client eventually times out. Wrap every
@@ -1940,8 +1945,14 @@ app.use((err, req, res, next) => {
 // ─── Start ────────────────────────────────────────────────────
 async function start() {
   if (!MONGO_URI) { console.error('❌ MONGO_URI not set!'); process.exit(1); }
-  await mongoose.connect(MONGO_URI);
+  await mongoose.connect(MONGO_URI, {
+    serverSelectionTimeoutMS: 8000, // fail fast instead of the driver's 30s default
+    socketTimeoutMS: 20000
+  });
   console.log('✅ Connected to MongoDB');
+  mongoose.connection.on('error', (err) => console.error('❌ MongoDB connection error:', err.message));
+  mongoose.connection.on('disconnected', () => console.warn('⚠️ MongoDB disconnected — will attempt to reconnect'));
+  mongoose.connection.on('reconnected', () => console.log('✅ MongoDB reconnected'));
   await fixIndexes();
   await seedIfEmpty();
   app.listen(PORT, () => console.log(`🚀 RBXL Skin Gallery on port ${PORT}`));
