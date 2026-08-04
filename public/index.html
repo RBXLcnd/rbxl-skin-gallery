@@ -1094,7 +1094,7 @@
         <option value="newest">🆕 Newest first</option>
         <option value="oldest">📅 Oldest first</option>
         <option value="top">⭐ Best score</option>
-        <option value="random">🎲 Random</option>
+        <option value="random" selected>🎲 Random</option>
       </select>
     </div>
 
@@ -1365,7 +1365,7 @@
   let skinSkip  = 0;
   let skinHasMore = false;
   let skinLoading = false;
-  let skinGender = 'any', skinSort = 'newest', skinTag = 'any';
+  let skinGender = 'any', skinSort = 'random', skinTag = 'any';
   let previewTimer = null;
   let searchTimer = null;
   let pendingDeleteId = null;
