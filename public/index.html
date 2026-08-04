@@ -2203,11 +2203,21 @@
   // ── Admin ────────────────────────────────────────────────────
   async function adminLogin() {
     const pw = document.getElementById('admin-pw').value;
-    const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
-    if (data.error) { showToast('❌ Wrong password', 'error'); return; }
+    let data;
+    try {
+      data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
+    } catch (e) {
+      showToast('❌ Could not reach the server: ' + (e && e.message ? e.message : e), 'error');
+      return;
+    }
+    if (!data || data.error) { showToast('❌ ' + (data && data.error ? data.error : 'Wrong password'), 'error'); return; }
     adminPw = pw;
     showToast('✅ Admin access granted', 'success');
-    await refreshAdmin();
+    try {
+      await refreshAdmin();
+    } catch (e) {
+      showToast('❌ Logged in, but failed to load admin data: ' + (e && e.message ? e.message : e), 'error');
+    }
   }
 
   let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags' | 'discord' | 'partnerusers'
@@ -2225,6 +2235,9 @@
       api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw } }),
       api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw } })
     ]);
+    if (skins && skins.error) throw new Error(skins.error);
+    if (stats && stats.error) throw new Error(stats.error);
+    if (pending && pending.error) throw new Error(pending.error);
     await renderAdminPanel(
       Array.isArray(skins) ? skins : [],
       stats || {},
