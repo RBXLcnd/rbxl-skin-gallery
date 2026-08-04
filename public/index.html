@@ -1672,7 +1672,18 @@
       '</div></div>';
   }
 
-  function imgErr(el) { el.style.display = 'none'; }
+  function imgErr(el) {
+    // Em vez de simplesmente esconder a imagem (o que deixava um espaço vazio
+    // e, em alguns casos, mostrava o ícone de imagem quebrada do navegador
+    // enquanto o pedido ainda estava pendente), troca por um placeholder.
+    el.onerror = null;
+    el.style.display = 'none';
+    const placeholder = document.createElement('div');
+    placeholder.className = el.className.includes('skin-avatar') ? 'skin-avatar-placeholder' : 'admin-avatar';
+    placeholder.style.cssText = el.style.cssText || '';
+    placeholder.textContent = '🎮';
+    if (el.parentNode) el.parentNode.insertBefore(placeholder, el);
+  }
 
   // h() = safe HTML attribute encoding
   function h(str) {
