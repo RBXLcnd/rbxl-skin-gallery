@@ -1045,34 +1045,46 @@ app.post('/api/admin/login', (req, res) => {
 });
 
 // ─── Admin: Stats ────────────────────────────────────────────
+// NOTE: this used to load every single skin document into memory
+// (Skin.find({}).lean()) just to sum up likes/dislikes/copies. With tens
+// of thousands of skins that made the admin panel extremely slow / prone
+// to hanging. We now compute the sums with an aggregation pipeline
+// (done in the database, doesn't pull all docs over the wire) and get the
+// last-7-days histogram with a $group instead of filtering in JS.
 app.get('/api/admin/stats', adminAuth, async (req, res) => {
-  const [total, female, male, other, featured] = await Promise.all([
+  const [total, female, male, other, featured, totals, dayBuckets, totalPhotos, pendingPhotos, openTickets] = await Promise.all([
     Skin.countDocuments(),
     Skin.countDocuments({ gender: 'female' }),
     Skin.countDocuments({ gender: 'male' }),
     Skin.countDocuments({ gender: 'other' }),
     Skin.countDocuments({ featured: true }),
+    Skin.aggregate([
+      { $group: {
+          _id: null,
+          totalLikes: { $sum: { $size: { $ifNull: ['$likes', []] } } },
+          totalDislikes: { $sum: { $size: { $ifNull: ['$dislikes', []] } } },
+          totalCopies: { $sum: { $ifNull: ['$copies', 0] } }
+      } }
+    ]),
+    Skin.aggregate([
+      { $addFields: { _day: { $substrCP: ['$createdAt', 0, 10] } } }, // YYYY-MM-DD prefix
+      { $group: { _id: '$_day', count: { $sum: 1 } } }
+    ]),
+    Photo.countDocuments({ approved: true }),
+    Photo.countDocuments({ pending: true }),
+    Ticket.countDocuments({ status: { $ne: 'closed' } }),
   ]);
-  // total votes
-  const all = await Skin.find({}, 'likes dislikes copies createdAt').lean();
-  const totalLikes = all.reduce((s, x) => s + x.likes.length, 0);
-  const totalDislikes = all.reduce((s, x) => s + x.dislikes.length, 0);
-  const totalCopies = all.reduce((s, x) => s + (x.copies || 0), 0);
-  // skins per day (last 7 days)
+  const { totalLikes = 0, totalDislikes = 0, totalCopies = 0 } = totals[0] || {};
+  const dayCountByKey = {};
+  dayBuckets.forEach(d => { dayCountByKey[d._id] = d.count; });
   const now = Date.now();
   const days = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date(now - i * 86400000);
+    const key = d.toISOString().slice(0, 10);
     const label = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
-    const count = all.filter(s => {
-      const sd = new Date(s.createdAt);
-      return sd.toDateString() === d.toDateString();
-    }).length;
-    days.push({ label, count });
+    days.push({ label, count: dayCountByKey[key] || 0 });
   }
-  const totalPhotos = await Photo.countDocuments({ approved: true });
-  const pendingPhotos = await Photo.countDocuments({ pending: true });
-  const openTickets = await Ticket.countDocuments({ status: { $ne: 'closed' } });
   res.json({ total, female, male, other, featured, totalLikes, totalDislikes, totalCopies, totalPhotos, pendingPhotos, openTickets, days });
 });
 
@@ -1094,12 +1106,37 @@ app.get('/api/admin/analytics', adminAuth, async (req, res) => {
   });
 });
 
-// ─── Admin: Get all skins ────────────────────────────────────
+// ─── Admin: Get skins (paginated) ─────────────────────────────
+// This used to load *every* skin at once (Skin.find().lean()). With tens
+// of thousands of skins, that meant sending a multi-megabyte JSON payload
+// and building tens of thousands of DOM nodes on every single admin panel
+// load/refresh — which is what was freezing/crashing the admin tab.
+// Now it's paginated server-side, with an optional username search.
 app.get('/api/admin/skins', adminAuth, async (req, res) => {
   const sid = getSession(req, res);
-  const skins = await Skin.find().lean();
-  skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(b.createdAt) - new Date(a.createdAt));
-  res.json(skins.map(s => publicSkin(s, sid, [])));
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 60));
+  const search = (req.query.search || '').toString().trim();
+
+  const filter = {};
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.username = { $regex: escaped, $options: 'i' };
+  }
+
+  const total = await Skin.countDocuments(filter);
+  const skins = await Skin.find(filter)
+    .sort({ featured: -1, createdAt: -1 })
+    .skip((page - 1) * limit)
+    .limit(limit)
+    .lean();
+
+  res.json({
+    skins: skins.map(s => publicSkin(s, sid, [])),
+    total,
+    page,
+    pages: Math.max(1, Math.ceil(total / limit))
+  });
 });
 
 // ─── Admin: Toggle featured ──────────────────────────────────
@@ -1211,7 +1248,13 @@ app.get('/api/admin/photos', adminAuth, async (req, res) => {
 // ─── Admin: Get all approved photos (for management) ─────────
 app.get('/api/admin/photos/approved', adminAuth, async (req, res) => {
   const photos = await Photo.find({ approved: true }, '-imageData').lean();
-  res.json(photos);
+  // Look up just the usernames we need instead of the frontend having to
+  // fetch every single skin to match names against photos.
+  const skinIds = [...new Set(photos.map(p => p.skinId))];
+  const skins = await Skin.find({ id: { $in: skinIds } }, 'id username').lean();
+  const nameById = {};
+  skins.forEach(s => { nameById[s.id] = s.username; });
+  res.json(photos.map(p => ({ ...p, skinUsername: nameById[p.skinId] || 'Unknown' })));
 });
 
 // ─── Admin: Delete any photo (approved or pending) ───────────
@@ -1301,6 +1344,12 @@ app.post('/api/admin/tickets/:id/close', adminAuth, async (req, res) => {
   ticket.updatedAt = new Date().toISOString();
   await ticket.save();
   res.json({ success: true });
+});
+
+// ─── Admin: Delete ALL tickets ─────────────────────────────────
+app.delete('/api/admin/tickets', adminAuth, async (req, res) => {
+  const result = await Ticket.deleteMany({});
+  res.json({ success: true, deleted: result.deletedCount || 0 });
 });
 
 // ─── Admin: Preview pending photo ────────────────────────────
