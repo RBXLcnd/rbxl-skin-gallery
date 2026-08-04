@@ -1053,6 +1053,203 @@
 </header>
 
 
+<!-- 468x60 lands here on mobile (top, no scroll needed) — filled in by script below -->
+<div class="ad-bottom" id="ad-468-mobile-slot" style="display:none"></div>
+
+<div class="page-layout">
+  <div class="sidebar-ad"></div>
+
+  <div class="container">
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="showTab('browse')"><span class="tab-icon">🔍</span> Browse</button>
+    <button class="tab-btn" onclick="showTab('top')"><span class="tab-icon">🏆</span> Top 10</button>
+    <button class="tab-btn" onclick="showTab('favourites')"><span class="tab-icon">⭐</span> Favs</button>
+    <button class="tab-btn" onclick="showTab('media')"><span class="tab-icon">🎬</span> Files &amp; Videos</button>
+    <button class="tab-btn" onclick="showTab('discord')"><span class="tab-icon">🎧</span> Discord</button>
+    <button class="tab-btn" onclick="showTab('submit')"><span class="tab-icon">📤</span> Submit</button>
+    <button class="tab-btn" onclick="showTab('mine')"><span class="tab-icon">👤</span> Mine</button>
+    <button class="tab-btn" onclick="showTab('admin')"><span class="tab-icon">🛡️</span> Admin</button>
+    <button class="tab-btn" onclick="showTab('tickets')"><span class="tab-icon">🎫</span> Help</button>
+    <button class="tab-btn" onclick="window.open('/partner','_blank')"><span class="tab-icon">💑</span> Partner</button>
+  </nav>
+
+  <!-- ── Persistent Search Bar ── -->
+  <div class="search-bar-wrap">
+    <input class="search-input" id="search-input" placeholder="🔍 Search by username..." oninput="onSearch()" autocomplete="off">
+  </div>
+
+  <!-- ── BROWSE ── -->
+  <div class="panel active" id="panel-browse">
+    <div class="filter-bar" id="browse-filters">
+      <select class="filter-select" id="filter-gender" onchange="loadSkins()">
+        <option value="any">🎲 Any gender</option>
+        <option value="female">♀️ Female</option>
+        <option value="male">♂️ Male</option>
+        <option value="other">🌈 Other</option>
+      </select>
+      <select class="filter-select" id="filter-tag" onchange="loadSkins()">
+        <option value="any">🏷️ Any tag</option>
+      </select>
+      <select class="filter-select" id="filter-sort" onchange="loadSkins()">
+        <option value="newest">🆕 Newest first</option>
+        <option value="oldest">📅 Oldest first</option>
+        <option value="top">⭐ Best score</option>
+        <option value="random">🎲 Random</option>
+      </select>
+    </div>
+
+    <div class="nav-row">
+      <button class="nav-btn" id="btn-prev" onclick="navigate(-1)" disabled>← Prev</button>
+      <div class="nav-info">
+        <span class="nav-counter" id="nav-counter">— / —</span>
+        <span class="nav-label" id="nav-label">skins</span>
+      </div>
+      <button class="nav-btn" id="btn-next" onclick="navigate(1)" disabled>Next →</button>
+    </div>
+
+    <div id="skin-display">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── TOP 10 ── -->
+  <div class="panel" id="panel-top">
+    <div id="highlights-row" class="highlights-row"></div>
+
+    <div class="top-filters">
+      <button class="filter-pill active" onclick="loadTop('any', this)">All</button>
+      <button class="filter-pill" onclick="loadTop('female', this)">♀️ Female</button>
+      <button class="filter-pill" onclick="loadTop('male', this)">♂️ Male</button>
+      <button class="filter-pill" onclick="loadTop('other', this)">🌈 Other</button>
+    </div>
+    <div class="rank-list" id="top-list">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── SUBMIT ── -->
+  <div class="panel" id="panel-submit">
+    <div class="form-card">
+      <div class="form-title">📤 Submit a Roblox Skin</div>
+
+      <div class="form-group">
+        <label class="form-label">Roblox Username</label>
+        <input class="form-input" id="inp-username" placeholder="e.g. Builderman" maxlength="20" oninput="onUsernameInput()">
+        <div class="avatar-preview-wrap" id="preview-wrap">
+          <img class="avatar-preview" id="preview-img" alt="Avatar preview">
+          <span class="avatar-preview-label">✓ Avatar found</span>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Gender</label>
+        <select class="form-select" id="inp-gender">
+          <option value="female">♀️ Female</option>
+          <option value="male">♂️ Male</option>
+          <option value="other">🌈 Other</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Description</label>
+        <textarea class="form-input" id="inp-desc" rows="3" placeholder="Describe the skin..." maxlength="500"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Tags</label>
+        <div id="inp-tags" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      </div>
+
+      <button class="btn btn-primary btn-full" id="btn-submit" onclick="submitSkin()">
+        📤 Submit Skin
+      </button>
+    </div>
+  </div>
+
+  <!-- ── SEARCH RESULTS ── -->
+  <div class="panel" id="panel-search">
+    <div id="search-results">
+      <div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">Type to search...</div></div>
+    </div>
+  </div>
+
+  <!-- ── FAVOURITES ── -->
+  <div class="panel" id="panel-favourites">
+    <div id="favs-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── FILES & VIDEOS ── -->
+  <div class="panel" id="panel-media">
+    <div id="media-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── DISCORD PARTNERS ── -->
+  <div class="panel" id="panel-discord">
+    <div id="discord-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── MY SKINS ── -->
+  <div class="panel" id="panel-mine">
+    <div id="my-skins-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+
+  <!-- ── ADMIN ── -->
+  <div class="panel" id="panel-admin">
+    <div id="admin-content">
+      <div class="admin-login">
+        <div class="form-card">
+          <div class="form-title">🛡️ Admin Access</div>
+          <div class="form-group">
+            <label class="form-label">Password</label>
+            <input class="form-input" id="admin-pw" type="password" placeholder="Enter admin password" onkeydown="if(event.key==='Enter')adminLogin()">
+          </div>
+          <button class="btn btn-primary btn-full" onclick="adminLogin()">Login</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── TICKETS / HELP ── -->
+  <div class="panel" id="panel-tickets">
+    <div class="form-card" style="margin-bottom:16px">
+      <div class="form-title">🎫 Contact Support</div>
+      <div class="form-group">
+        <label class="form-label">Subject</label>
+        <input class="form-input" id="ticket-subject" placeholder="Briefly describe your issue" maxlength="150">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Message</label>
+        <textarea class="form-input" id="ticket-message" rows="4" placeholder="Describe your issue in detail..." maxlength="2000"></textarea>
+      </div>
+      <button class="btn btn-primary btn-full" id="ticket-submit-btn" onclick="submitTicket()">📨 Submit Ticket</button>
+    </div>
+    <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:14px;margin-bottom:10px;color:var(--muted)">YOUR TICKETS</div>
+    <div id="my-tickets-content">
+      <div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>
+    </div>
+  </div>
+</div>
+
+  <!-- Right sidebar: intentionally left empty for now.
+       Do NOT paste the same zone key here as the left sidebar —
+       loading one zone code twice on the same page counts as duplicate/inflated
+       impressions and can get the account flagged for fraud.
+       Get a SECOND, distinct zone key for this slot, then add its own
+       <script>atOptions=...</script> + invoke.js pair here. -->
+  <div class="sidebar-ad"></div>
+</div>
+
+<!-- 468x60 lands here on desktop (bottom) — filled in by script below -->
+<div class="ad-bottom" id="ad-468-desktop-slot"></div>
+
 
 
 <!-- Edit Description Modal -->
@@ -1137,6 +1334,10 @@
   <div class="lightbox-name" id="lightbox-name"></div>
 </div>
 
+<!-- Ad Native: all screens -->
+<div class="ad-native">
+  <div id="container-17763eb605bc0c3c9e5ff56809bc39b6"></div>
+</div>
 
 
 <!-- Toast -->
