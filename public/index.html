@@ -2625,6 +2625,7 @@
     html += '<div style="display:flex;gap:8px;margin-bottom:10px">' +
       '<input class="form-input" id="admin-skins-search" placeholder="Search by username..." value="' + h(adminSkinsSearch) + '" onkeydown="if(event.key===&quot;Enter&quot;)adminSkinsDoSearch()" style="flex:1">' +
       '<button class="btn btn-primary btn-sm" onclick="adminSkinsDoSearch()">🔍</button>' +
+      '<button class="btn btn-danger btn-sm" onclick="adminDeleteBySession()" title="Delete all skins from a session ID">🗑️ By Session</button>' +
       '</div>';
 
     html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS (' + totalSkins + ')</div>';
