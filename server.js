@@ -531,19 +531,41 @@ app.get('/api/skins/search', async (req, res) => {
 
 // ─── API: Browse ─────────────────────────────────────────────
 app.get('/api/skins', async (req, res) => {
-  const sid = getSession(req, res);
+  const sid    = getSession(req, res);
   const gender = req.query.gender || 'any';
-  const sort = req.query.sort || 'newest';
-  const tag = req.query.tag || 'any';
+  const sort   = req.query.sort   || 'newest';
+  const tag    = req.query.tag    || 'any';
+  const skip   = Math.max(0, parseInt(req.query.skip) || 0);
+  const BATCH  = 3; // return 3 skins per request
+
   const filter = {};
   if (gender !== 'any') filter.gender = gender;
-  if (tag !== 'any') filter.tags = tag;
-  const [skins, favs] = await Promise.all([Skin.find(filter).lean(), getUserFavourites(sid)]);
-  if (sort === 'newest') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(b.createdAt) - new Date(a.createdAt));
-  else if (sort === 'oldest') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(a.createdAt) - new Date(b.createdAt));
-  else if (sort === 'top') skins.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.likes.length - b.dislikes.length) - (a.likes.length - a.dislikes.length));
-  else { for (let i = skins.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [skins[i], skins[j]] = [skins[j], skins[i]]; } }
-  res.json(skins.map(s => publicSkin(s, sid, favs)));
+  if (tag    !== 'any') filter.tags   = tag;
+
+  const total = await Skin.countDocuments(filter);
+
+  let skins;
+  if (sort === 'random') {
+    skins = await Skin.aggregate([{ $match: filter }, { $sample: { size: BATCH } }]);
+  } else if (sort === 'top') {
+    skins = await Skin.aggregate([
+      { $match: filter },
+      { $addFields: { score: { $subtract: [{ $size: '$likes' }, { $size: '$dislikes' }] } } },
+      { $sort: { featured: -1, score: -1 } },
+      { $skip: skip }, { $limit: BATCH }
+    ]);
+  } else {
+    const dbSort = sort === 'oldest' ? { featured: -1, createdAt: 1 } : { featured: -1, createdAt: -1 };
+    skins = await Skin.find(filter).sort(dbSort).skip(skip).limit(BATCH).lean();
+  }
+
+  const favs = await getUserFavourites(sid);
+  res.json({
+    skins: skins.map(s => publicSkin(s, sid, favs)),
+    total,
+    skip,
+    hasMore: skip + BATCH < total
+  });
 });
 
 // ─── API: Submit ─────────────────────────────────────────────
@@ -1137,6 +1159,12 @@ app.delete('/api/admin/discord-partners/:id', adminAuth, async (req, res) => {
 });
 
 // ─── Admin: Delete any skin ──────────────────────────────────
+// Bulk delete all skins submitted by a session (for cleaning up spammers)
+app.delete('/api/admin/skins/by-session/:sessionId', adminAuth, async (req, res) => {
+  const result = await Skin.deleteMany({ submittedBy: req.params.sessionId });
+  res.json({ ok: true, deleted: result.deletedCount });
+});
+
 app.delete('/api/admin/skins/:id', adminAuth, async (req, res) => {
   const result = await Skin.deleteOne({ id: req.params.id });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Skin not found' });
