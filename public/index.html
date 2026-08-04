@@ -1361,6 +1361,11 @@
 
   let pool = [];
   let currentIndex = 0;
+  let skinTotal = 0;
+  let skinSkip  = 0;
+  let skinHasMore = false;
+  let skinLoading = false;
+  let skinGender = 'any', skinSort = 'newest', skinTag = 'any';
   let previewTimer = null;
   let searchTimer = null;
   let pendingDeleteId = null;
@@ -1505,60 +1510,65 @@
   }
 
   // ── Browse ───────────────────────────────────────────────────
-  let currentPage = 0;
-  let totalPages  = 1;
-  let totalSkins  = 0;
+  async function fetchBatch(skip) {
+    return api('/api/skins?gender=' + skinGender + '&sort=' + skinSort + '&tag=' + encodeURIComponent(skinTag) + '&skip=' + skip);
+  }
 
-  async function loadSkins(page) {
-    page = page || 0;
-    const gender = document.getElementById('filter-gender').value;
-    const sort   = document.getElementById('filter-sort').value;
-    const tag    = document.getElementById('filter-tag').value;
+  async function loadSkins() {
+    skinGender = document.getElementById('filter-gender').value;
+    skinSort   = document.getElementById('filter-sort').value;
+    skinTag    = document.getElementById('filter-tag').value;
+    skinSkip   = 0;
+    skinLoading = true;
+    pool = [];
+    currentIndex = 0;
     document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     document.getElementById('btn-prev').disabled = true;
     document.getElementById('btn-next').disabled = true;
     document.getElementById('nav-counter').textContent = '— / —';
     let data;
     try {
-      data = await api('/api/skins?gender=' + gender + '&sort=' + sort + '&tag=' + encodeURIComponent(tag) + '&page=' + page);
+      data = await fetchBatch(0);
     } catch (e) {
       document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon">⚠️</div><div class="empty-text">Failed to load skins. <a href="#" onclick="loadSkins();return false;">Try again</a></div></div>';
+      skinLoading = false;
       return;
     }
-    // Support both old array response and new paginated response
-    if (Array.isArray(data)) {
-      pool = data;
-      totalPages = 1;
-      totalSkins = data.length;
-    } else {
-      pool = data.skins || [];
-      totalPages  = data.pages || 1;
-      totalSkins  = data.total || pool.length;
-      currentPage = data.page  || 0;
-    }
+    pool        = data.skins  || [];
+    skinTotal   = data.total  || 0;
+    skinSkip    = 3;
+    skinHasMore = data.hasMore || false;
+    skinLoading = false;
     if (document.getElementById('stat-total')) {
-      document.getElementById('stat-total').textContent = totalSkins.toLocaleString();
+      document.getElementById('stat-total').textContent = skinTotal.toLocaleString();
     }
     currentIndex = 0;
     renderCurrent();
+    // Pre-fetch next batch quietly
+    prefetchNext();
   }
 
-  function navigate(dir) {
+  async function prefetchNext() {
+    if (skinLoading || !skinHasMore) return;
+    skinLoading = true;
+    try {
+      const data = await fetchBatch(skinSkip);
+      pool        = pool.concat(data.skins || []);
+      skinSkip   += 3;
+      skinHasMore = data.hasMore || false;
+    } catch(e) {}
+    skinLoading = false;
+  }
+
+  async function navigate(dir) {
     const newIndex = currentIndex + dir;
-    // If going past end of current page and there are more pages, load next page
-    if (newIndex >= pool.length && currentPage < totalPages - 1) {
-      loadSkins(currentPage + 1);
-      return;
+    if (newIndex < 0) return;
+    // If getting close to end of pool, fetch more
+    if (newIndex >= pool.length - 1 && skinHasMore && !skinLoading) {
+      prefetchNext();
     }
-    // If going before start and on a later page, load previous page
-    if (newIndex < 0 && currentPage > 0) {
-      loadSkins(currentPage - 1).then(() => {
-        currentIndex = pool.length - 1;
-        renderCurrent();
-      });
-      return;
-    }
-    currentIndex = Math.max(0, Math.min(pool.length - 1, newIndex));
+    if (newIndex >= pool.length) return; // wait for fetch
+    currentIndex = newIndex;
     renderCurrent();
   }
 
@@ -1573,19 +1583,13 @@
       return;
     }
     const p = pool[currentIndex];
-    const globalIndex = currentPage * 200 + currentIndex + 1;
-    const globalTotal = totalSkins || pool.length;
-    counter.textContent = globalIndex + ' / ' + globalTotal.toLocaleString();
-    document.getElementById('btn-prev').disabled = currentIndex === 0 && currentPage === 0;
-    document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1 && currentPage >= totalPages - 1;
+    counter.textContent = (currentIndex + 1) + ' / ' + skinTotal.toLocaleString();
+    document.getElementById('btn-prev').disabled = currentIndex === 0;
+    document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1 && !skinHasMore;
     renderCards(display, [p], 'browse');
-
-    // Pré-carrega a imagem da skin seguinte, para o botão "seguinte" não ter de esperar
-    const proxima = pool[currentIndex + 1];
-    if (proxima && proxima.avatarUrl) {
-      const preload = new Image();
-      preload.src = proxima.avatarUrl;
-    }
+    // Pre-load next skin image
+    const next = pool[currentIndex + 1];
+    if (next && next.avatarUrl) { const img = new Image(); img.src = next.avatarUrl; }
   }
 
   // ── Build card (NO inline onclick with data) ──────────────────
@@ -2598,6 +2602,17 @@
     const data = await api('/api/admin/skins/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
+    loadStats(); await refreshAdmin(); loadSkins();
+  }
+
+  async function adminDeleteBySession() {
+    const sid = prompt('Paste the spammer session ID (submittedBy field):');
+    if (!sid || !sid.trim()) return;
+    const count = prompt('This will delete ALL skins from this session. Type the session ID again to confirm:');
+    if (count !== sid.trim()) { showToast('❌ IDs do not match — cancelled', 'error'); return; }
+    const data = await api('/api/admin/skins/by-session/' + sid.trim(), { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Deleted ' + data.deleted + ' skins from session', 'success');
     loadStats(); await refreshAdmin(); loadSkins();
   }
 
