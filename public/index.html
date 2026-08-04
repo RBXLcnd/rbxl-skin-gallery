@@ -1052,36 +1052,12 @@
   </div>
 </header>
 
-<!-- Ad Top: 728x90 desktop only -->
-<div class="ad-top">
-  <script>
-    atOptions = {
-      'key' : '2e9a92debdade6b7df90305dfbf2f68c',
-      'format' : 'iframe',
-      'height' : 90,
-      'width' : 728,
-      'params' : {}
-    };
-  </script>
-  <script src="https://www.highperformanceformat.com/2e9a92debdade6b7df90305dfbf2f68c/invoke.js"></script>
-</div>
 
 <!-- 468x60 lands here on mobile (top, no scroll needed) — filled in by script below -->
 <div class="ad-bottom" id="ad-468-mobile-slot" style="display:none"></div>
 
 <div class="page-layout">
-  <div class="sidebar-ad">
-    <script>
-      atOptions = {
-        'key' : 'd933e6c9ace90d937b17936efe599539',
-        'format' : 'iframe',
-        'height' : 300,
-        'width' : 160,
-        'params' : {}
-      };
-    </script>
-    <script src="https://www.highperformanceformat.com/d933e6c9ace90d937b17936efe599539/invoke.js"></script>
-  </div>
+  <div class="sidebar-ad"></div>
 
   <div class="container">
   <nav class="tabs">
@@ -1274,24 +1250,6 @@
 <!-- 468x60 lands here on desktop (bottom) — filled in by script below -->
 <div class="ad-bottom" id="ad-468-desktop-slot"></div>
 
-<script>
-(function() {
-  var isMobile = window.matchMedia('(max-width: 740px)').matches;
-  var slotId = isMobile ? 'ad-468-mobile-slot' : 'ad-468-desktop-slot';
-  var otherId = isMobile ? 'ad-468-desktop-slot' : 'ad-468-mobile-slot';
-  var other = document.getElementById(otherId);
-  if (other) other.remove();
-  var slot = document.getElementById(slotId);
-  if (!slot) return;
-  slot.style.display = 'flex';
-  var opts = document.createElement('script');
-  opts.textContent = "atOptions = {'key':'4487882329d420acf045e17e8ffcecd9','format':'iframe','height':60,'width':468,'params':{}};";
-  slot.appendChild(opts);
-  var loader = document.createElement('script');
-  loader.src = 'https://www.highperformanceformat.com/4487882329d420acf045e17e8ffcecd9/invoke.js';
-  slot.appendChild(loader);
-})();
-</script>
 
 
 <!-- Edit Description Modal -->
@@ -1378,12 +1336,9 @@
 
 <!-- Ad Native: all screens -->
 <div class="ad-native">
-  <script async="async" data-cfasync="false" src="https://pl30208483.effectivecpmnetwork.com/17763eb605bc0c3c9e5ff56809bc39b6/invoke.js"></script>
   <div id="container-17763eb605bc0c3c9e5ff56809bc39b6"></div>
 </div>
 
-<!-- Ad Social Bar -->
-<script src="https://pl30208482.effectivecpmnetwork.com/20/d0/89/20d089590e6107b981abc0a7a834bbfa.js"></script>
 
 <!-- Toast -->
 <div class="toast" id="toast"></div>
@@ -1406,6 +1361,11 @@
 
   let pool = [];
   let currentIndex = 0;
+  let skinTotal = 0;
+  let skinSkip  = 0;
+  let skinHasMore = false;
+  let skinLoading = false;
+  let skinGender = 'any', skinSort = 'newest', skinTag = 'any';
   let previewTimer = null;
   let searchTimer = null;
   let pendingDeleteId = null;
@@ -1550,28 +1510,65 @@
   }
 
   // ── Browse ───────────────────────────────────────────────────
+  async function fetchBatch(skip) {
+    return api('/api/skins?gender=' + skinGender + '&sort=' + skinSort + '&tag=' + encodeURIComponent(skinTag) + '&skip=' + skip);
+  }
+
   async function loadSkins() {
-    const gender = document.getElementById('filter-gender').value;
-    const sort = document.getElementById('filter-sort').value;
-    const tag = document.getElementById('filter-tag').value;
+    skinGender = document.getElementById('filter-gender').value;
+    skinSort   = document.getElementById('filter-sort').value;
+    skinTag    = document.getElementById('filter-tag').value;
+    skinSkip   = 0;
+    skinLoading = true;
+    pool = [];
+    currentIndex = 0;
     document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon"><span class="spinner"></span></div></div>';
     document.getElementById('btn-prev').disabled = true;
     document.getElementById('btn-next').disabled = true;
     document.getElementById('nav-counter').textContent = '— / —';
     let data;
     try {
-      data = await api('/api/skins?gender=' + gender + '&sort=' + sort + '&tag=' + encodeURIComponent(tag));
+      data = await fetchBatch(0);
     } catch (e) {
       document.getElementById('skin-display').innerHTML = '<div class="empty"><div class="empty-icon">⚠️</div><div class="empty-text">Failed to load skins. <a href="#" onclick="loadSkins();return false;">Try again</a></div></div>';
+      skinLoading = false;
       return;
     }
-    pool = Array.isArray(data) ? data : [];
+    pool        = data.skins  || [];
+    skinTotal   = data.total  || 0;
+    skinSkip    = 3;
+    skinHasMore = data.hasMore || false;
+    skinLoading = false;
+    if (document.getElementById('stat-total')) {
+      document.getElementById('stat-total').textContent = skinTotal.toLocaleString();
+    }
     currentIndex = 0;
     renderCurrent();
+    // Pre-fetch next batch quietly
+    prefetchNext();
   }
 
-  function navigate(dir) {
-    currentIndex = Math.max(0, Math.min(pool.length - 1, currentIndex + dir));
+  async function prefetchNext() {
+    if (skinLoading || !skinHasMore) return;
+    skinLoading = true;
+    try {
+      const data = await fetchBatch(skinSkip);
+      pool        = pool.concat(data.skins || []);
+      skinSkip   += 3;
+      skinHasMore = data.hasMore || false;
+    } catch(e) {}
+    skinLoading = false;
+  }
+
+  async function navigate(dir) {
+    const newIndex = currentIndex + dir;
+    if (newIndex < 0) return;
+    // If getting close to end of pool, fetch more
+    if (newIndex >= pool.length - 1 && skinHasMore && !skinLoading) {
+      prefetchNext();
+    }
+    if (newIndex >= pool.length) return; // wait for fetch
+    currentIndex = newIndex;
     renderCurrent();
   }
 
@@ -1586,10 +1583,13 @@
       return;
     }
     const p = pool[currentIndex];
-    counter.textContent = (currentIndex + 1) + ' / ' + pool.length;
+    counter.textContent = (currentIndex + 1) + ' / ' + skinTotal.toLocaleString();
     document.getElementById('btn-prev').disabled = currentIndex === 0;
-    document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1;
+    document.getElementById('btn-next').disabled = currentIndex >= pool.length - 1 && !skinHasMore;
     renderCards(display, [p], 'browse');
+    // Pre-load next skin image
+    const next = pool[currentIndex + 1];
+    if (next && next.avatarUrl) { const img = new Image(); img.src = next.avatarUrl; }
   }
 
   // ── Build card (NO inline onclick with data) ──────────────────
@@ -2420,7 +2420,7 @@
 
       html += '<div style="margin-bottom:12px">' +
         '<div style="display:flex;gap:8px;margin-bottom:8px">' +
-        '<input class="form-input" id="pm-search" placeholder="Search by name, tag or Discord ID..." onkeydown="if(event.key==='Enter')premiumSearch()" style="flex:1">' +
+        '<input class="form-input" id="pm-search" placeholder="Search by name, tag or Discord ID..." onkeydown="if(event.key===&quot;Enter&quot;)premiumSearch()" style="flex:1">' +
         '<button class="btn btn-primary btn-sm" onclick="premiumSearch()">🔍 Search</button>' +
         '</div>' +
         '<div id="pm-search-results"></div>' +
@@ -2605,6 +2605,17 @@
     loadStats(); await refreshAdmin(); loadSkins();
   }
 
+  async function adminDeleteBySession() {
+    const sid = prompt('Paste the spammer session ID (submittedBy field):');
+    if (!sid || !sid.trim()) return;
+    const count = prompt('This will delete ALL skins from this session. Type the session ID again to confirm:');
+    if (count !== sid.trim()) { showToast('❌ IDs do not match — cancelled', 'error'); return; }
+    const data = await api('/api/admin/skins/by-session/' + sid.trim(), { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Deleted ' + data.deleted + ' skins from session', 'success');
+    loadStats(); await refreshAdmin(); loadSkins();
+  }
+
   async function adminDeletePartnerUser(id, name) {
     if (!confirm('Delete Partner user "' + name + '"?\n\nThis will permanently delete their profile, all their requests and all their chat messages. This cannot be undone.')) return;
     const data = await api('/api/admin/partner-users/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
@@ -2653,14 +2664,14 @@
       const isPrem = u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > new Date();
       const until  = isPrem ? new Date(u.premiumUntil).toLocaleDateString('en-GB') : null;
       return '<div class="admin-item" style="margin-bottom:8px;padding:8px;background:var(--surface2);border-radius:8px">' +
-        (u.avatar ? '<img class="admin-avatar" src="' + u.avatar + '" onerror="this.style.display='none'">' : '') +
+        (u.avatar ? '<img class="admin-avatar" src="' + u.avatar + '" onerror="this.style.display=&quot;none&quot;">' : '') +
         '<div class="admin-info">' +
           '<div class="admin-name">' + (u.displayName||'—') + (isPrem ? ' ⭐' : '') + '</div>' +
           '<div class="admin-sub">' + (u.discordTag ? '@'+u.discordTag : '') + ' · ID: ' + u.discordId + (until ? ' · Premium until ' + until : '') + '</div>' +
         '</div>' +
         '<div class="admin-actions" style="display:flex;gap:6px">' +
-          '<button class="btn btn-sm btn-primary" onclick="adminDoGrantPremium(\''+u.discordId+'\')">⭐ Grant</button>' +
-          (isPrem ? '<button class="btn btn-sm btn-danger" onclick="adminRevokePremiumId(\''+u.discordId+'\')">' + 'Revoke</button>' : '') +
+          '<button class="btn btn-sm btn-primary" onclick="adminDoGrantPremium(&quot;' + u.discordId + '&quot;)">⭐ Grant</button>' +
+          (isPrem ? '<button class="btn btn-sm btn-danger" onclick="adminRevokePremiumId(&quot;' + u.discordId + '&quot;)">Revoke</button>' : '') +
         '</div></div>';
     }).join('');
   }
@@ -3100,17 +3111,6 @@
   } else {
     loadSkins();
   }
-</script>
-<script>
-  atOptions = {
-    'key' : 'b10df8b5f5db9a48ddc6c1b0d9f15ea4',
-    'format' : 'iframe',
-    'height' : 50,
-    'width' : 320,
-    'params' : {}
-  };
-</script>
-<script src="https://www.highperformanceformat.com/b10df8b5f5db9a48ddc6c1b0d9f15ea4/invoke.js">
 </script>
 </body>
 </html>
