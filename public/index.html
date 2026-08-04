@@ -2285,9 +2285,13 @@
       const photoBlobs = {};
       await Promise.all(pendingPhotos.map(async function(ph) {
         try {
+          const controller = new AbortController();
+          const t = setTimeout(function() { controller.abort(); }, 8000);
           const r = await fetch('/api/admin/photos/' + ph.id + '/preview', {
-            headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID }
+            headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID },
+            signal: controller.signal
           });
+          clearTimeout(t);
           if (r.ok) {
             const blob = await r.blob();
             photoBlobs[ph.id] = URL.createObjectURL(blob);
@@ -2565,7 +2569,10 @@
         const blobs = {};
         await Promise.all(approvedList.map(async function(ph) {
           try {
-            const r = await fetch('/api/photos/' + ph.id + '/image');
+            const controller = new AbortController();
+            const t = setTimeout(function() { controller.abort(); }, 8000);
+            const r = await fetch('/api/photos/' + ph.id + '/image', { signal: controller.signal });
+            clearTimeout(t);
             if (r.ok) { const blob = await r.blob(); blobs[ph.id] = URL.createObjectURL(blob); }
           } catch(e) {}
         }));
