@@ -853,12 +853,18 @@ app.get('/api/skins/:id/photos', async (req, res) => {
 
 // GET /api/photos/:id/image — serve the actual image
 app.get('/api/photos/:id/image', async (req, res) => {
-  const photo = await Photo.findOne({ id: req.params.id, approved: true }).lean();
-  if (!photo) return res.status(404).send('Not found');
-  const buf = Buffer.from(photo.imageData, 'base64');
-  res.setHeader('Content-Type', photo.mimeType);
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.send(buf);
+  try {
+    const photo = await Photo.findOne({ id: req.params.id, approved: true }).lean();
+    if (!photo) return res.status(404).send('Not found');
+    if (!photo.imageData || !photo.mimeType) return res.status(422).send('Photo data missing or corrupt');
+    const buf = Buffer.from(photo.imageData, 'base64');
+    res.setHeader('Content-Type', photo.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(buf);
+  } catch (e) {
+    console.error('Photo image error:', e.message);
+    res.status(500).send('Failed to load image');
+  }
 });
 
 // POST /api/skins/:id/photos — upload a photo (max 2 per person per skin)
@@ -1294,12 +1300,18 @@ app.post('/api/admin/tickets/:id/close', adminAuth, async (req, res) => {
 
 // ─── Admin: Preview pending photo ────────────────────────────
 app.get('/api/admin/photos/:id/preview', adminAuth, async (req, res) => {
-  const photo = await Photo.findOne({ id: req.params.id }).lean();
-  if (!photo) return res.status(404).send('Not found');
-  const buf = Buffer.from(photo.imageData, 'base64');
-  res.setHeader('Content-Type', photo.mimeType);
-  res.setHeader('Cache-Control', 'no-store');
-  res.send(buf);
+  try {
+    const photo = await Photo.findOne({ id: req.params.id }).lean();
+    if (!photo) return res.status(404).send('Not found');
+    if (!photo.imageData || !photo.mimeType) return res.status(422).send('Photo data missing or corrupt');
+    const buf = Buffer.from(photo.imageData, 'base64');
+    res.setHeader('Content-Type', photo.mimeType);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buf);
+  } catch (e) {
+    console.error('Photo preview error:', e.message);
+    res.status(500).send('Failed to load preview');
+  }
 });
 
 // ─── Admin: Approve photo ─────────────────────────────────────
