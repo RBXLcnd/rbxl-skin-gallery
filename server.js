@@ -344,17 +344,24 @@ async function seedIfEmpty() {
 }
 
 // ─── Roblox helpers ───────────────────────────────────────────
-function fetchJSON(url, method = 'GET', body = null) {
+// Timeout curto: sem isto, se a Roblox ficar lenta/limitar taxa de
+// requisições, o pedido fica pendurado indefinidamente e a foto da
+// skin nunca chega a carregar nem a mostrar erro (fica com o ícone
+// de imagem quebrada em vez de esconder/mostrar um placeholder).
+function fetchJSON(url, method = 'GET', body = null, timeoutMs = 6000) {
   return new Promise((resolve) => {
     const lib = url.startsWith('https') ? https : http;
     const bodyStr = body ? JSON.stringify(body) : null;
     const options = { method, headers: { 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json', ...(bodyStr ? { 'Content-Length': Buffer.byteLength(bodyStr) } : {}) } };
+    let settled = false;
+    const done = (val) => { if (!settled) { settled = true; resolve(val); } };
     const req = lib.request(url, options, (res) => {
       let data = '';
       res.on('data', c => data += c);
-      res.on('end', () => { try { resolve(JSON.parse(data)); } catch { resolve(null); } });
+      res.on('end', () => { try { done(JSON.parse(data)); } catch { done(null); } });
     });
-    req.on('error', () => resolve(null));
+    req.setTimeout(timeoutMs, () => { req.destroy(); done(null); });
+    req.on('error', () => done(null));
     if (bodyStr) req.write(bodyStr);
     req.end();
   });
@@ -610,6 +617,21 @@ app.post('/api/skins', async (req, res) => {
   const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: sid, likes: [], dislikes: [], tags: skinTags });
   await skin.save();
   res.status(201).json(publicSkin(skin.toObject(), sid));
+
+  // Pré-aquece o cache do avatar em segundo plano (não bloqueia a resposta),
+  // para que quando alguém abrir a galeria a foto já esteja pronta em vez
+  // de depender de uma chamada lenta/instável à Roblox na hora.
+  (async () => {
+    try {
+      const userId = await getRobloxUserId(skin.username);
+      const avatarUrl = userId ? await getRobloxAvatarUrl(userId) : null;
+      if (avatarUrl) {
+        skin.cachedAvatarUrl = avatarUrl;
+        skin.cachedAvatarAt = new Date();
+        await skin.save();
+      }
+    } catch (e) { console.error('Avatar pre-cache error:', e.message); }
+  })();
 });
 
 // ─── API: Vote ────────────────────────────────────────────────
