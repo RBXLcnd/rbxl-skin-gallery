@@ -1734,6 +1734,7 @@
     else if (action === 'mediadelete') adminDeleteMedia(id, btn.dataset.name);
     else if (action === 'ticketreply') adminReplyTicket(id);
     else if (action === 'ticketclose') adminCloseTicket(id);
+    else if (action === 'deletealltickets') adminDeleteAllTickets();
     else if (action === 'openticket') openTicketChat(id);
     else if (action === 'backtotickets') renderTicketList();
     else if (action === 'adminopenticket') adminOpenTicketChat(id);
@@ -2223,6 +2224,13 @@
   let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags' | 'discord' | 'partnerusers'
   let adminTicketsCache = [];
   let adminOpenTicketId = null;
+  // The skins list used to be fetched and rendered *all at once* (every
+  // skin, no limit) on every admin panel load — with tens of thousands of
+  // skins that was enough JSON + DOM work to freeze/crash the tab. It's
+  // now paginated and searched server-side.
+  let adminSkinsPage = 1;
+  let adminSkinsSearch = '';
+  const ADMIN_SKINS_PAGE_SIZE = 60;
 
   function adminOpenTicketChat(id) {
     adminOpenTicketId = id;
@@ -2230,19 +2238,34 @@
   }
 
   async function refreshAdmin() {
-    const [skins, stats, pending] = await Promise.all([
-      api('/api/admin/skins', { headers: { 'x-admin-pw': adminPw } }),
+    const needsSkins = adminView === 'skins';
+    const [skinsRes, stats, pending] = await Promise.all([
+      needsSkins
+        ? api('/api/admin/skins?page=' + adminSkinsPage + '&limit=' + ADMIN_SKINS_PAGE_SIZE + '&search=' + encodeURIComponent(adminSkinsSearch), { headers: { 'x-admin-pw': adminPw } })
+        : Promise.resolve(null),
       api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw } }),
       api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw } })
     ]);
-    if (skins && skins.error) throw new Error(skins.error);
+    if (skinsRes && skinsRes.error) throw new Error(skinsRes.error);
     if (stats && stats.error) throw new Error(stats.error);
     if (pending && pending.error) throw new Error(pending.error);
     await renderAdminPanel(
-      Array.isArray(skins) ? skins : [],
+      (skinsRes && Array.isArray(skinsRes.skins)) ? skinsRes : { skins: [], total: 0, page: 1, pages: 1 },
       stats || {},
       Array.isArray(pending) ? pending : []
     );
+  }
+
+  function adminSkinsGoToPage(p) {
+    adminSkinsPage = Math.max(1, p);
+    refreshAdmin();
+  }
+
+  function adminSkinsDoSearch() {
+    const input = document.getElementById('admin-skins-search');
+    adminSkinsSearch = input ? input.value.trim() : '';
+    adminSkinsPage = 1;
+    refreshAdmin();
   }
 
   function setAdminView(view) {
@@ -2251,7 +2274,8 @@
     refreshAdmin();
   }
 
-  async function renderAdminPanel(skins, stats, pendingPhotos) {
+  async function renderAdminPanel(skinsData, stats, pendingPhotos) {
+    const skins = skinsData.skins || [];
     const el = document.getElementById('admin-content');
     const statItems = [
       ['🎮','Total',stats.total||0],['⭐','Featured',stats.featured||0],
@@ -2523,6 +2547,10 @@
       const tickets = await api('/api/admin/tickets', { headers: { 'x-admin-pw': adminPw } });
       adminTicketsCache = Array.isArray(tickets) ? tickets : [];
 
+      if (!adminOpenTicketId) {
+        html += '<button class="btn btn-danger btn-sm btn-full" style="margin-bottom:10px" data-action="deletealltickets" ' + (!adminTicketsCache.length ? 'disabled' : '') + '>🗑️ Delete ALL tickets (' + adminTicketsCache.length + ')</button>';
+      }
+
       if (adminOpenTicketId) {
         const t = adminTicketsCache.find(function(x) { return x.id === adminOpenTicketId; });
         if (t) {
@@ -2577,8 +2605,7 @@
           } catch(e) {}
         }));
         html += '<div style="display:flex;flex-wrap:wrap;gap:8px">' + approvedList.map(function(ph) {
-          const skinObj = skins.find(function(s){return s.id===ph.skinId;});
-          const skinName = skinObj ? skinObj.username : 'Unknown';
+          const skinName = ph.skinUsername || 'Unknown';
           const imgSrc = blobs[ph.id] || '';
           return '<div style="position:relative;width:90px">' +
             (imgSrc ? '<img src="' + imgSrc + '" style="width:90px;height:90px;object-fit:cover;border-radius:8px;cursor:pointer" data-action="lightbox" data-url="' + imgSrc + '" data-name="' + skinName + '">' : '<div style="width:90px;height:90px;background:var(--surface2);border-radius:8px"></div>') +
@@ -2591,20 +2618,42 @@
       return;
     }
 
-    html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS</div>' +
-      '<div class="admin-grid">' +
-      skins.map(function(s) {
-        return '<div class="admin-item ' + (s.featured ? 'featured-item' : '') + '">' +
-          (s.avatarUrl ? '<img class="admin-avatar" src="' + s.avatarUrl + '" onerror="imgErr(this)">' : '') +
-          '<div class="admin-info">' +
-          '<div class="admin-name">' + h(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
-          '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
-          '<div class="admin-actions">' +
-          '<button class="btn btn-ghost btn-sm" data-action="adminedit" data-id="' + s.id + '" data-username="' + h(s.username) + '" data-gender="' + s.gender + '" data-desc="' + h(s.description || '') + '" data-tags="' + ((s.tags||[]).join(',')) + '" title="Edit">✏️</button>' +
-          '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">⭐</button>' +
-          '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
-          '</div></div>';
-      }).join('') + '</div>';
+    const totalSkins = skinsData.total || 0;
+    const curPage = skinsData.page || 1;
+    const totalPages = skinsData.pages || 1;
+
+    html += '<div style="display:flex;gap:8px;margin-bottom:10px">' +
+      '<input class="form-input" id="admin-skins-search" placeholder="Search by username..." value="' + h(adminSkinsSearch) + '" onkeydown="if(event.key===&quot;Enter&quot;)adminSkinsDoSearch()" style="flex:1">' +
+      '<button class="btn btn-primary btn-sm" onclick="adminSkinsDoSearch()">🔍</button>' +
+      '</div>';
+
+    html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS (' + totalSkins + ')</div>';
+
+    if (!skins.length) {
+      html += '<div class="empty"><div class="empty-icon">🎮</div><div class="empty-text">No skins found.</div></div>';
+    } else {
+      html += '<div class="admin-grid">' +
+        skins.map(function(s) {
+          return '<div class="admin-item ' + (s.featured ? 'featured-item' : '') + '">' +
+            (s.avatarUrl ? '<img class="admin-avatar" src="' + s.avatarUrl + '" onerror="imgErr(this)">' : '') +
+            '<div class="admin-info">' +
+            '<div class="admin-name">' + h(s.username) + ' ' + GENDER_EMOJI[s.gender] + (s.featured ? ' ⭐' : '') + '</div>' +
+            '<div class="admin-sub">👍' + s.likes + ' 👎' + s.dislikes + ' 📋' + (s.copies||0) + '</div></div>' +
+            '<div class="admin-actions">' +
+            '<button class="btn btn-ghost btn-sm" data-action="adminedit" data-id="' + s.id + '" data-username="' + h(s.username) + '" data-gender="' + s.gender + '" data-desc="' + h(s.description || '') + '" data-tags="' + ((s.tags||[]).join(',')) + '" title="Edit">✏️</button>' +
+            '<button class="btn btn-star btn-sm ' + (s.featured ? 'active' : '') + '" data-action="feature" data-id="' + s.id + '">⭐</button>' +
+            '<button class="btn btn-danger btn-sm" data-action="admindelete" data-id="' + s.id + '" data-name="' + h(s.username) + '">🗑️</button>' +
+            '</div></div>';
+        }).join('') + '</div>';
+    }
+
+    if (totalPages > 1) {
+      html += '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:14px">' +
+        '<button class="btn btn-sm" ' + (curPage<=1?'disabled':'') + ' onclick="adminSkinsGoToPage(' + (curPage-1) + ')">← Prev</button>' +
+        '<span style="font-size:12px;color:var(--muted)">Page ' + curPage + ' / ' + totalPages + '</span>' +
+        '<button class="btn btn-sm" ' + (curPage>=totalPages?'disabled':'') + ' onclick="adminSkinsGoToPage(' + (curPage+1) + ')">Next →</button>' +
+        '</div>';
+    }
 
     el.innerHTML = html;
   }
@@ -2842,6 +2891,18 @@
     const data = await api('/api/admin/tickets/' + id + '/reply', { method: 'POST', headers: { 'x-admin-pw': adminPw }, body: JSON.stringify({ reply }) });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     adminOpenTicketId = id; // stay in chat view
+    await refreshAdmin();
+  }
+
+  async function adminDeleteAllTickets() {
+    if (!adminTicketsCache.length) return;
+    if (!confirm('Delete ALL ' + adminTicketsCache.length + ' tickets? This cannot be undone.')) return;
+    const sure = prompt('Type DELETE to confirm deleting every ticket:');
+    if (sure !== 'DELETE') { showToast('❌ Cancelled', 'error'); return; }
+    const data = await api('/api/admin/tickets', { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
+    showToast('🗑️ Deleted ' + (data.deleted || 0) + ' tickets', 'success');
+    adminOpenTicketId = null;
     await refreshAdmin();
   }
 
