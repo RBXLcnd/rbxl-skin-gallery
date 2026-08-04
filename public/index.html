@@ -1407,7 +1407,7 @@
     opts = opts || {};
     const headers = Object.assign({ 'Content-Type': 'application/json', 'x-session-id': SESSION_ID }, opts.headers || {});
     const controller = new AbortController();
-    const timeoutId = setTimeout(function() { controller.abort(); }, 15000);
+    const timeoutId = setTimeout(function() { controller.abort(); }, 25000);
     try {
       const r = await fetch(path, Object.assign({}, opts, { headers: headers, signal: controller.signal }));
       clearTimeout(timeoutId);
