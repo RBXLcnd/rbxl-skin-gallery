@@ -2203,31 +2203,11 @@
   // ── Admin ────────────────────────────────────────────────────
   async function adminLogin() {
     const pw = document.getElementById('admin-pw').value;
-    if (!pw) { showToast('❌ Enter a password', 'error'); return; }
-    const btn = document.querySelector('#panel-admin .btn-primary');
-    if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
-    try {
-      const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
-      if (data.error) {
-        showToast('❌ Wrong password', 'error');
-        if (btn) { btn.disabled = false; btn.textContent = 'Login'; }
-        return;
-      }
-      adminPw = pw;
-      showToast('✅ Admin access granted', 'success');
-      // Make sure the admin tab is active and visible before rendering
-      showTab('admin');
-      try {
-        await refreshAdmin();
-      } catch (e) {
-        // If API calls fail after login, still show a basic panel so user knows they're logged in
-        const el = document.getElementById('admin-content');
-        if (el) el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--muted)">⚠️ Logged in but failed to load data. <button class="btn btn-primary" onclick="refreshAdmin()" style="margin-top:12px;display:block;width:100%">Retry</button></div>';
-      }
-    } catch (e) {
-      showToast('❌ Connection error', 'error');
-      if (btn) { btn.disabled = false; btn.textContent = 'Login'; }
-    }
+    const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
+    if (data.error) { showToast('❌ Wrong password', 'error'); return; }
+    adminPw = pw;
+    showToast('✅ Admin access granted', 'success');
+    await refreshAdmin();
   }
 
   let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags' | 'discord' | 'partnerusers'
@@ -2240,17 +2220,14 @@
   }
 
   async function refreshAdmin() {
-    const results = await Promise.allSettled([
+    const [skins, stats, pending] = await Promise.all([
       api('/api/admin/skins', { headers: { 'x-admin-pw': adminPw } }),
       api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw } }),
       api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw } })
     ]);
-    const skins   = results[0].status === 'fulfilled' ? results[0].value : [];
-    const stats   = results[1].status === 'fulfilled' ? results[1].value : {};
-    const pending = results[2].status === 'fulfilled' ? results[2].value : [];
     await renderAdminPanel(
       Array.isArray(skins) ? skins : [],
-      stats && !stats.error ? stats : {},
+      stats || {},
       Array.isArray(pending) ? pending : []
     );
   }
