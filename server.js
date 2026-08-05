@@ -57,6 +57,7 @@ const skinSchema = new mongoose.Schema({
   gender:      { type: String, enum: ['male','female','other'], default: 'other' },
   description: { type: String, default: '.' },
   submittedBy: { type: String, default: null }, // session ID
+  submittedIp: { type: String, default: null }, // IP real do cliente — usado para limitar submissões por IP
   likes:       { type: [String], default: [] },  // session IDs
   dislikes:    { type: [String], default: [] },
   createdAt:   { type: String, default: () => new Date().toISOString() },
@@ -601,10 +602,26 @@ app.get('/api/skins', async (req, res) => {
 });
 
 // ─── API: Submit ─────────────────────────────────────────────
+const MAX_SKINS_PER_IP_PER_DAY = 5; // máximo de skins que um mesmo IP pode submeter por dia
+
 app.post('/api/skins', async (req, res) => {
   const { username, gender: genderRaw, description, tags } = req.body;
   if (!username?.trim()) return res.status(400).json({ error: 'Username is required' });
   if (!description?.trim()) return res.status(400).json({ error: 'Description is required' });
+
+  // Limitar submissões por IP — impede que a mesma pessoa crie sessões novas
+  // para contornar o limite por sessão
+  const ip = getClientIp(req);
+  const inicioDoDia = new Date();
+  inicioDoDia.setUTCHours(0, 0, 0, 0);
+  const submissoesHoje = await Skin.countDocuments({
+    submittedIp: ip,
+    createdAt: { $gte: inicioDoDia.toISOString() }
+  });
+  if (submissoesHoje >= MAX_SKINS_PER_IP_PER_DAY) {
+    return res.status(429).json({ error: `You can only submit ${MAX_SKINS_PER_IP_PER_DAY} skins per day.` });
+  }
+
   const exists = await Skin.findOne({ username: { $regex: new RegExp(`^${username.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
   if (exists) return res.status(409).json({ error: 'A skin with this username already exists' });
   let skinTags = [];
@@ -614,7 +631,7 @@ app.post('/api/skins', async (req, res) => {
     skinTags = validTags.map(t => t.id);
   }
   const sid = getSession(req, res);
-  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: sid, likes: [], dislikes: [], tags: skinTags });
+  const skin = new Skin({ id: generateId(), username: username.trim(), gender: normalizeGender(genderRaw), description: description.trim().slice(0, 500), submittedBy: sid, submittedIp: ip, likes: [], dislikes: [], tags: skinTags });
   await skin.save();
   res.status(201).json(publicSkin(skin.toObject(), sid));
 
@@ -1253,6 +1270,22 @@ app.delete('/api/admin/discord-partners/:id', adminAuth, async (req, res) => {
 app.delete('/api/admin/skins/by-session/:sessionId', adminAuth, async (req, res) => {
   const result = await Skin.deleteMany({ submittedBy: req.params.sessionId });
   res.json({ ok: true, deleted: result.deletedCount });
+});
+
+// Apaga todas as skins submetidas num dia específico (formato YYYY-MM-DD, UTC).
+// Útil para limpar um ataque de spam em massa.
+app.delete('/api/admin/skins/by-date/:date', adminAuth, async (req, res) => {
+  const data = req.params.date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) {
+    return res.status(400).json({ error: 'Formato inválido — usa YYYY-MM-DD (ex: 2026-08-01)' });
+  }
+  const inicio = new Date(`${data}T00:00:00.000Z`);
+  const fim    = new Date(`${data}T23:59:59.999Z`);
+  if (isNaN(inicio.getTime())) return res.status(400).json({ error: 'Data inválida.' });
+  const result = await Skin.deleteMany({
+    createdAt: { $gte: inicio.toISOString(), $lte: fim.toISOString() }
+  });
+  res.json({ ok: true, deleted: result.deletedCount, date: data });
 });
 
 app.delete('/api/admin/skins/:id', adminAuth, async (req, res) => {
