@@ -2637,6 +2637,7 @@
       '<input class="form-input" id="admin-skins-search" placeholder="Search by username..." value="' + h(adminSkinsSearch) + '" onkeydown="if(event.key===&quot;Enter&quot;)adminSkinsDoSearch()" style="flex:1">' +
       '<button class="btn btn-primary btn-sm" onclick="adminSkinsDoSearch()">🔍</button>' +
       '<button class="btn btn-danger btn-sm" onclick="adminDeleteBySession()" title="Delete all skins from a session ID">🗑️ By Session</button>' +
+      '<button class="btn btn-danger btn-sm" onclick="adminDeleteByDate()" title="Delete all skins submitted on a specific date">🗑️ By Date</button>' +
       '</div>';
 
     html += '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:13px;margin-bottom:8px;color:var(--muted)">ALL SKINS (' + totalSkins + ')</div>';
@@ -2694,6 +2695,18 @@
     const data = await api('/api/admin/skins/by-session/' + sid.trim(), { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Deleted ' + data.deleted + ' skins from session', 'success');
+    loadStats(); await refreshAdmin(); loadSkins();
+  }
+
+  async function adminDeleteByDate() {
+    const date = prompt('Delete ALL skins submitted on this date (UTC):\nFormat: YYYY-MM-DD (ex: 2026-08-01)');
+    if (!date || !date.trim()) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) { showToast('❌ Invalid format — use YYYY-MM-DD', 'error'); return; }
+    const confirm1 = confirm('⚠️ This will permanently delete ALL skins submitted on ' + date.trim() + '.\n\nThis cannot be undone. Continue?');
+    if (!confirm1) return;
+    const data = await api('/api/admin/skins/by-date/' + date.trim(), { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
+    showToast('🗑️ Deleted ' + data.deleted + ' skins from ' + date.trim(), 'success');
     loadStats(); await refreshAdmin(); loadSkins();
   }
 
