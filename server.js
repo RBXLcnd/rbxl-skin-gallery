@@ -6,6 +6,7 @@ const http = require('http');
 const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
 const cookieParser = require('cookie-parser');
+const jwt = require('jsonwebtoken');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -39,8 +40,19 @@ mongoose.set('bufferCommands', false);
 app.set('trust proxy', true);
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
+
+// Headers de segurança básicos — protegem contra XSS, clickjacking e fugas de informação
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Returns the best-effort real client IP (first hop in X-Forwarded-For).
@@ -67,7 +79,10 @@ const skinSchema = new mongoose.Schema({
   // Cache do avatar Roblox: evita ir perguntar ao Roblox de cada vez que alguém
   // vê esta skin. Só se atualiza quando passam mais de 24h desde a última vez.
   cachedAvatarUrl: { type: String, default: '' },
-  cachedAvatarAt:  { type: Date, default: null }
+  cachedAvatarAt:  { type: Date, default: null },
+  // Marcada como true quando o Roblox confirma que este username não existe.
+  // Skins inválidas são apagadas automaticamente à meia-noite UTC.
+  robloxInvalid:   { type: Boolean, default: false }
 });
 const Skin = mongoose.model('Skin', skinSchema);
 
@@ -200,7 +215,10 @@ const partnerUserSchema = new mongoose.Schema({
   createdAt:      { type: Date, default: Date.now },
   lastSeen:       { type: Date, default: Date.now },
   isPremium:      { type: Boolean, default: false },
-  premiumUntil:   { type: Date, default: null }
+  premiumUntil:   { type: Date, default: null },
+  // Token de sessão aleatório — separado do id público para que saber o id
+  // de um utilizador não dê acesso à sua conta. Gerado no login via Discord OAuth.
+  sessionToken:   { type: String, default: '', index: true }
 });
 const PartnerUser = mongoose.model('PartnerUser', partnerUserSchema);
 
@@ -401,11 +419,26 @@ app.get('/api/avatar/:username', async (req, res) => {
     }
 
     const userId = await getRobloxUserId(username);
-    const avatarUrl = userId ? await getRobloxAvatarUrl(userId) : null;
+
+    if (!userId) {
+      // O Roblox confirmou que este username não existe (resposta válida, lista vazia).
+      // Marcamos a skin como inválida para ser apagada à meia-noite.
+      // Nota: só marcamos se tivermos uma resposta definitiva do Roblox (userId === null
+      // mas sem exceção) — se houve um erro de rede, getRobloxUserId lança uma exceção
+      // que cai no catch abaixo, e não marcamos nada para não apagar skins legítimas
+      // por causa de uma falha temporária de rede.
+      if (skin && !skin.cachedAvatarUrl) {
+        await Skin.updateOne({ _id: skin._id }, { robloxInvalid: true });
+      }
+      if (skin?.cachedAvatarUrl) return res.redirect(302, skin.cachedAvatarUrl);
+      return res.status(404).send('Avatar not found');
+    }
+
+    const avatarUrl = await getRobloxAvatarUrl(userId);
 
     if (!avatarUrl) {
-      // O Roblox falhou/não respondeu — se tivermos uma versão antiga guardada, usamos essa
-      // em vez de mostrar um ícone partido.
+      // O avatar existe mas não conseguimos obter a imagem — pode ser falha temporária.
+      // Não marcamos como inválido; tentamos de novo na próxima visita.
       if (skin?.cachedAvatarUrl) return res.redirect(302, skin.cachedAvatarUrl);
       return res.status(404).send('Avatar not found');
     }
@@ -413,6 +446,7 @@ app.get('/api/avatar/:username', async (req, res) => {
     if (skin) {
       skin.cachedAvatarUrl = avatarUrl;
       skin.cachedAvatarAt = new Date();
+      skin.robloxInvalid = false; // conta existe — garantir que não está marcada
       await skin.save();
     }
 
@@ -602,22 +636,27 @@ app.get('/api/skins', async (req, res) => {
 });
 
 // ─── API: Submit ─────────────────────────────────────────────
-const MAX_SKINS_PER_IP_PER_DAY = 5; // máximo de skins que um mesmo IP pode submeter por dia
+const MAX_SKINS_PER_IP_PER_DAY = 5;   // máximo por IP por dia
+const MAX_SKINS_GLOBAL_PER_DAY = 100; // máximo total do site por dia
 
 app.post('/api/skins', async (req, res) => {
   const { username, gender: genderRaw, description, tags } = req.body;
   if (!username?.trim()) return res.status(400).json({ error: 'Username is required' });
   if (!description?.trim()) return res.status(400).json({ error: 'Description is required' });
 
-  // Limitar submissões por IP — impede que a mesma pessoa crie sessões novas
-  // para contornar o limite por sessão
   const ip = getClientIp(req);
   const inicioDoDia = new Date();
   inicioDoDia.setUTCHours(0, 0, 0, 0);
-  const submissoesHoje = await Skin.countDocuments({
-    submittedIp: ip,
-    createdAt: { $gte: inicioDoDia.toISOString() }
-  });
+  const isoInicio = inicioDoDia.toISOString();
+
+  // Verificar limite global diário primeiro — se já atingiu, bloqueia tudo
+  const totalHoje = await Skin.countDocuments({ createdAt: { $gte: isoInicio } });
+  if (totalHoje >= MAX_SKINS_GLOBAL_PER_DAY) {
+    return res.status(429).json({ error: 'The daily skin limit has been reached. Try again tomorrow.' });
+  }
+
+  // Verificar limite por IP
+  const submissoesHoje = await Skin.countDocuments({ submittedIp: ip, createdAt: { $gte: isoInicio } });
   if (submissoesHoje >= MAX_SKINS_PER_IP_PER_DAY) {
     return res.status(429).json({ error: `You can only submit ${MAX_SKINS_PER_IP_PER_DAY} skins per day.` });
   }
@@ -912,7 +951,9 @@ app.get('/api/photos/:id/image', async (req, res) => {
 });
 
 // POST /api/skins/:id/photos — upload a photo (max 2 per person per skin)
-app.post('/api/skins/:id/photos', async (req, res) => {
+// Esta rota tem um limite de corpo maior do que o padrão porque as fotos
+// vão em base64 — uma imagem de 2MB em base64 ocupa ~2.8MB de texto.
+app.post('/api/skins/:id/photos', express.json({ limit: '4mb' }), async (req, res) => {
   const sid = getSession(req, res);
   const { imageData, mimeType } = req.body;
   if (!imageData) return res.status(400).json({ error: 'No image data' });
@@ -1069,18 +1110,95 @@ app.post('/api/media/:id/track', async (req, res) => {
 
 // ─── Admin middleware ────────────────────────────────────────
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
+const ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'muda-esta-chave-no-env-admin';
+const ADMIN_COOKIE = 'rbxl_admin_token';
+const ADMIN_COOKIE_OPTS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax',
+  maxAge: 8 * 60 * 60 * 1000, // 8 horas
+};
 
+// Gera um token JWT de sessão de admin (sem a password dentro)
+function gerarTokenAdmin() {
+  return jwt.sign({ admin: true, iat: Date.now() }, ADMIN_JWT_SECRET, { expiresIn: '8h' });
+}
+
+// Middleware: verifica o cookie de sessão de admin em vez de ler a password do header
 function adminAuth(req, res, next) {
-  const pw = req.headers['x-admin-pw'];
-  if (pw !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Unauthorized' });
-  next();
+  // Suporte de retrocompatibilidade: aceita ainda x-admin-pw durante a transição,
+  // mas via comparação em tempo constante para evitar timing attacks
+  const pwHeader = req.headers['x-admin-pw'];
+  if (pwHeader) {
+    const expectedBuf = Buffer.from(ADMIN_PASSWORD);
+    const actualBuf   = Buffer.from(pwHeader.length === ADMIN_PASSWORD.length ? pwHeader : '\0'.repeat(ADMIN_PASSWORD.length));
+    if (expectedBuf.length === actualBuf.length && require('crypto').timingSafeEqual(expectedBuf, actualBuf)) {
+      return next();
+    }
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  // Caminho principal: cookie de sessão JWT
+  const token = req.cookies?.[ADMIN_COOKIE];
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    jwt.verify(token, ADMIN_JWT_SECRET);
+    next();
+  } catch {
+    res.clearCookie(ADMIN_COOKIE);
+    res.status(401).json({ error: 'Session expired. Please log in again.' });
+  }
 }
 
 // ─── Admin: Login ────────────────────────────────────────────
+// Proteção de força bruta: máximo 10 tentativas falhadas por IP por hora.
+// Guardado em memória — reinicia quando o servidor reinicia, o que é aceitável
+// (não precisamos de persistência para isto, e evita uma dependência extra).
+const loginFailed = new Map(); // ip -> { count, resetAt }
+const MAX_LOGIN_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 60 * 60 * 1000; // 1 hora
+
 app.post('/api/admin/login', (req, res) => {
+  const ip = getClientIp(req);
+  const agora = Date.now();
+  const registo = loginFailed.get(ip);
+
+  if (registo) {
+    if (agora < registo.resetAt && registo.count >= MAX_LOGIN_ATTEMPTS) {
+      const minutosRestantes = Math.ceil((registo.resetAt - agora) / 60000);
+      return res.status(429).json({ error: `Too many failed attempts. Try again in ${minutosRestantes} minute(s).` });
+    }
+    if (agora >= registo.resetAt) loginFailed.delete(ip);
+  }
+
   const { password } = req.body;
-  if (password !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Wrong password' });
+  const expectedBuf = Buffer.from(ADMIN_PASSWORD);
+  const actualBuf   = Buffer.from((password || '').length === ADMIN_PASSWORD.length ? (password || '') : '\0'.repeat(ADMIN_PASSWORD.length));
+  const correta = expectedBuf.length === actualBuf.length && require('crypto').timingSafeEqual(expectedBuf, actualBuf);
+
+  if (!correta) {
+    const entrada = loginFailed.get(ip) || { count: 0, resetAt: agora + LOGIN_WINDOW_MS };
+    entrada.count++;
+    loginFailed.set(ip, entrada);
+    return res.status(401).json({ error: 'Wrong password' });
+  }
+
+  // Login bem-sucedido — limpar tentativas falhadas deste IP
+  loginFailed.delete(ip);
+  const token = gerarTokenAdmin();
+  res.cookie(ADMIN_COOKIE, token, ADMIN_COOKIE_OPTS);
   res.json({ success: true });
+});
+
+// ─── Admin: Logout ───────────────────────────────────────────
+app.post('/api/admin/logout', (req, res) => {
+  res.clearCookie(ADMIN_COOKIE, ADMIN_COOKIE_OPTS);
+  res.json({ success: true });
+});
+
+// ─── Admin: Verificar sessão ─────────────────────────────────
+app.get('/api/admin/me', adminAuth, (req, res) => {
+  res.json({ admin: true });
 });
 
 // ─── Admin: Stats ────────────────────────────────────────────
@@ -1528,7 +1646,20 @@ function publicPU(u, selfId) {
 async function requirePU(req, res) {
   const token = req.headers['x-partner-token'] || (req.cookies && req.cookies['pm_token']) || '';
   if (!token) { res.status(401).json({ error: 'Not logged in' }); return null; }
-  const user = await PartnerUser.findOne({ id: token });
+  // Procurar pelo sessionToken aleatório — mais seguro do que procurar pelo id público.
+  // Para utilizadores antigos (sem sessionToken), ainda aceitamos o id por retrocompatibilidade,
+  // mas geramos um sessionToken novo e guardamo-lo para as próximas sessões.
+  let user = await PartnerUser.findOne({ sessionToken: token });
+  if (!user) {
+    user = await PartnerUser.findOne({ id: token });
+    if (user) {
+      // Utilizador antigo: gerar e guardar um sessionToken seguro
+      user.sessionToken = uuidv4() + '-' + uuidv4();
+      await user.save();
+      // Não podemos actualizar o cookie aqui (res já pode ter sido usada),
+      // mas na próxima chamada ao /api/partner/me o cookie é renovado.
+    }
+  }
   if (!user) { res.status(401).json({ error: 'Session expired' }); return null; }
   user.lastSeen = new Date(); await user.save();
   return user;
@@ -1763,12 +1894,16 @@ app.get('/api/partner/auth/callback', async (req, res) => {
     }
     // Persist the partner token in a long-lived cookie so the user stays
     // logged in across browser restarts without re-authorising with Discord.
-    res.cookie('pm_token', user.id, {
+    // Geramos um sessionToken aleatório novo em cada login — assim o id público
+    // do utilizador nunca viaja no cookie nem no URL.
+    user.sessionToken = uuidv4() + '-' + uuidv4();
+    await user.save();
+    res.cookie('pm_token', user.sessionToken, {
       httpOnly: true, secure: true, sameSite: 'lax',
       maxAge: 365 * 24 * 60 * 60 * 1000 // 1 year
     });
-    // Redirect to partner page with session token in URL (client picks it up)
-    res.redirect(`/partner?token=${user.id}&new=${isNew ? '1' : '0'}`);
+    // Redirect to partner page — token no URL é o sessionToken, não o id público
+    res.redirect(`/partner?token=${user.sessionToken}&new=${isNew ? '1' : '0'}`);
   } catch (e) {
     console.error('Discord OAuth error:', e.message);
     res.redirect('/partner?auth=error');
@@ -1782,9 +1917,11 @@ app.get('/api/partner/auth/callback', async (req, res) => {
 app.get('/api/partner/session', async (req, res) => {
   const token = req.cookies && req.cookies['pm_token'];
   if (!token) return res.status(401).json({ error: 'No session' });
-  const user = await PartnerUser.findOne({ id: token }).lean();
+  // Procurar pelo sessionToken — ou pelo id (retrocompatibilidade para sessões antigas)
+  let user = await PartnerUser.findOne({ sessionToken: token }).lean();
+  if (!user) user = await PartnerUser.findOne({ id: token }).lean();
   if (!user) return res.status(401).json({ error: 'Session expired' });
-  res.json({ token: user.id });
+  res.json({ token: user.sessionToken || user.id });
 });
 // ── Profile ───────────────────────────────────────────────────
 app.get('/api/partner/me', async (req, res) => {
@@ -2047,6 +2184,29 @@ app.use((err, req, res, next) => {
 });
 
 // ─── Start ────────────────────────────────────────────────────
+
+// Calcula quantos ms faltam para a próxima meia-noite UTC
+function msParaMeiaNoiteUTC() {
+  const agora = new Date();
+  const proximaMeiaNoite = new Date(Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), agora.getUTCDate() + 1));
+  return proximaMeiaNoite.getTime() - agora.getTime();
+}
+
+// Apaga todas as skins marcadas como inválidas (username Roblox que não existe).
+// Corre uma vez por dia, à meia-noite UTC.
+async function limparSkinsInvalidas() {
+  try {
+    const resultado = await Skin.deleteMany({ robloxInvalid: true });
+    if (resultado.deletedCount > 0) {
+      console.log(`🧹 Limpeza diária: ${resultado.deletedCount} skin(s) com username Roblox inválido apagada(s).`);
+    }
+  } catch (e) {
+    console.error('Erro na limpeza de skins inválidas:', e.message);
+  }
+  // Agendar a próxima execução para a meia-noite seguinte
+  setTimeout(limparSkinsInvalidas, msParaMeiaNoiteUTC());
+}
+
 async function start() {
   if (!MONGO_URI) { console.error('❌ MONGO_URI not set!'); process.exit(1); }
   await mongoose.connect(MONGO_URI, {
@@ -2059,6 +2219,11 @@ async function start() {
   mongoose.connection.on('reconnected', () => console.log('✅ MongoDB reconnected'));
   await fixIndexes();
   await seedIfEmpty();
+
+  // Arrancar o job de limpeza — corre à meia-noite UTC todos os dias
+  setTimeout(limparSkinsInvalidas, msParaMeiaNoiteUTC());
+  console.log(`🕛 Limpeza de skins inválidas agendada para a meia-noite UTC (em ${Math.round(msParaMeiaNoiteUTC() / 60000)} min).`);
+
   app.listen(PORT, () => console.log(`🚀 RBXL Skin Gallery on port ${PORT}`));
 }
 start().catch(err => { console.error(err); process.exit(1); });
