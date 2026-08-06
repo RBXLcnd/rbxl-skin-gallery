@@ -1646,22 +1646,21 @@ function publicPU(u, selfId) {
 async function requirePU(req, res) {
   const token = req.headers['x-partner-token'] || (req.cookies && req.cookies['pm_token']) || '';
   if (!token) { res.status(401).json({ error: 'Not logged in' }); return null; }
-  // Procurar pelo sessionToken aleatório — mais seguro do que procurar pelo id público.
-  // Para utilizadores antigos (sem sessionToken), ainda aceitamos o id por retrocompatibilidade,
-  // mas geramos um sessionToken novo e guardamo-lo para as próximas sessões.
   let user = await PartnerUser.findOne({ sessionToken: token });
   if (!user) {
     user = await PartnerUser.findOne({ id: token });
     if (user) {
-      // Utilizador antigo: gerar e guardar um sessionToken seguro
       user.sessionToken = uuidv4() + '-' + uuidv4();
       await user.save();
-      // Não podemos actualizar o cookie aqui (res já pode ter sido usada),
-      // mas na próxima chamada ao /api/partner/me o cookie é renovado.
     }
   }
   if (!user) { res.status(401).json({ error: 'Session expired' }); return null; }
-  user.lastSeen = new Date(); await user.save();
+  // Só atualiza lastSeen se já passou mais de 1 minuto desde a última atualização —
+  // evita uma escrita no Atlas em cada pedido do utilizador (o chat faz pedidos de 4 em 4s)
+  const umMinuto = 60 * 1000;
+  if (!user.lastSeen || (Date.now() - new Date(user.lastSeen).getTime()) > umMinuto) {
+    await PartnerUser.updateOne({ _id: user._id }, { lastSeen: new Date() });
+  }
   return user;
 }
 
@@ -2210,8 +2209,12 @@ async function limparSkinsInvalidas() {
 async function start() {
   if (!MONGO_URI) { console.error('❌ MONGO_URI not set!'); process.exit(1); }
   await mongoose.connect(MONGO_URI, {
-    serverSelectionTimeoutMS: 8000, // fail fast instead of the driver's 30s default
-    socketTimeoutMS: 20000
+    maxPoolSize: 5,          // M0 grátis tem limite baixo de conexões — não abrir mais do que isto
+    minPoolSize: 1,          // manter 1 conexão sempre viva para reduzir latência no primeiro pedido
+    serverSelectionTimeoutMS: 10000,
+    socketTimeoutMS: 30000,
+    connectTimeoutMS: 10000,
+    heartbeatFrequencyMS: 30000, // verificar ligação de 30 em 30s (padrão é 10s, demasiado frequente para M0)
   });
   console.log('✅ Connected to MongoDB');
   mongoose.connection.on('error', (err) => console.error('❌ MongoDB connection error:', err.message));
