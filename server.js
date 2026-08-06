@@ -12,10 +12,10 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI;
 
-// If the connection drops, don't let queries queue up silently forever —
-// fail fast so the async wrapper below can catch and report a real error
-// instead of the request hanging until the frontend's own timeout gives up.
-mongoose.set('bufferCommands', false);
+// bufferCommands: true (padrão) — deixa o Mongoose guardar pedidos em fila
+// enquanto o MongoDB reconecta, em vez de falhar imediatamente.
+// bufferTimeoutMS limita quanto tempo um pedido pode estar em fila antes de falhar.
+mongoose.set('bufferTimeoutMS', 10000);
 
 // Express 4 does NOT catch errors thrown inside async route handlers —
 // an uncaught error/rejection just makes the request hang forever with
