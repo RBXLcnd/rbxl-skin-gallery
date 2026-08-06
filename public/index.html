@@ -1406,10 +1406,12 @@
   async function api(path, opts) {
     opts = opts || {};
     const headers = Object.assign({ 'Content-Type': 'application/json', 'x-session-id': SESSION_ID }, opts.headers || {});
+    // Envia automaticamente o cookie de sessão admin para todas as rotas /api/admin/
+    const credentials = opts.credentials || (path.startsWith('/api/admin') ? 'include' : 'same-origin');
     const controller = new AbortController();
     const timeoutId = setTimeout(function() { controller.abort(); }, 25000);
     try {
-      const r = await fetch(path, Object.assign({}, opts, { headers: headers, signal: controller.signal }));
+      const r = await fetch(path, Object.assign({}, opts, { headers: headers, credentials: credentials, signal: controller.signal }));
       clearTimeout(timeoutId);
       return await r.json();
     } catch (e) {
@@ -1823,7 +1825,13 @@
     } catch (e) { el.innerHTML = '<div style="font-size:12px;color:var(--hint)">Failed to load comments.</div>'; }
   }
 
-  function isAdminLoggedIn() { return !!adminPw; }
+  function isAdminLoggedIn() { return true; } // a sessão é validada pelo cookie no servidor
+
+  async function deleteComment(skinId, commentId) {
+    const headers = { 'Content-Type': 'application/json' };
+    const url = '/api/admin/comments/' + commentId;
+    await api(url, { method: 'DELETE', headers, credentials: 'include' });
+  }
 
   async function postComment(skinId) {
     const input = document.getElementById('comment-input-' + skinId);
@@ -1837,9 +1845,7 @@
   }
 
   async function deleteComment(skinId, commentId) {
-    const headers = isAdminLoggedIn() ? { 'x-admin-pw': adminPw } : {};
-    const url = isAdminLoggedIn() ? '/api/admin/comments/' + commentId : '/api/skins/' + skinId + '/comments/' + commentId;
-    const data = await api(url, { method: 'DELETE', headers: headers });
+    const data = await api('/api/admin/comments/' + commentId, { method: 'DELETE', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     loadCommentsForSkin(skinId);
   }
@@ -2005,8 +2011,7 @@
     const selectedTags = Array.from(document.querySelectorAll('#admin-edit-tags .tag-chip-toggle.active')).map(function(b) { return b.dataset.tagid; });
     if (!username) { showToast('❌ Username cannot be empty', 'error'); return; }
     const data = await api('/api/admin/skins/' + adminEditId, {
-      method: 'PATCH',
-      headers: { 'x-admin-pw': adminPw },
+      method: 'PATCH', credentials: 'include',
       body: JSON.stringify({ username: username, gender: gender, description: description, tags: selectedTags })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
@@ -2217,13 +2222,13 @@
     const pw = document.getElementById('admin-pw').value;
     let data;
     try {
-      data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
+      data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }), credentials: 'include' });
     } catch (e) {
       showToast('❌ Could not reach the server: ' + (e && e.message ? e.message : e), 'error');
       return;
     }
     if (!data || data.error) { showToast('❌ ' + (data && data.error ? data.error : 'Wrong password'), 'error'); return; }
-    adminPw = pw;
+    document.getElementById('admin-pw').value = '';
     showToast('✅ Admin access granted', 'success');
     try {
       await refreshAdmin();
@@ -2252,10 +2257,10 @@
     const needsSkins = adminView === 'skins';
     const [skinsRes, stats, pending] = await Promise.all([
       needsSkins
-        ? api('/api/admin/skins?page=' + adminSkinsPage + '&limit=' + ADMIN_SKINS_PAGE_SIZE + '&search=' + encodeURIComponent(adminSkinsSearch), { headers: { 'x-admin-pw': adminPw } })
+        ? api('/api/admin/skins?page=' + adminSkinsPage + '&limit=' + ADMIN_SKINS_PAGE_SIZE + '&search=' + encodeURIComponent(adminSkinsSearch), { })
         : Promise.resolve(null),
-      api('/api/admin/stats', { headers: { 'x-admin-pw': adminPw } }),
-      api('/api/admin/photos', { headers: { 'x-admin-pw': adminPw } })
+      api('/api/admin/stats', { }),
+      api('/api/admin/photos', { })
     ]);
     if (skinsRes && skinsRes.error) throw new Error(skinsRes.error);
     if (stats && stats.error) throw new Error(stats.error);
@@ -2323,7 +2328,7 @@
           const controller = new AbortController();
           const t = setTimeout(function() { controller.abort(); }, 8000);
           const r = await fetch('/api/admin/photos/' + ph.id + '/preview', {
-            headers: { 'x-admin-pw': adminPw, 'x-session-id': SESSION_ID },
+            headers: { 'x-session-id': SESSION_ID },
             signal: controller.signal
           });
           clearTimeout(t);
@@ -2374,7 +2379,7 @@
       '</div>';
 
     if (adminView === 'media') {
-      const mediaList = await api('/api/admin/media', { headers: { 'x-admin-pw': adminPw } });
+      const mediaList = await api('/api/admin/media', { });
       const list = Array.isArray(mediaList) ? mediaList : [];
 
       html += '<div class="form-card" style="margin-bottom:14px">' +
@@ -2467,7 +2472,7 @@
     }
 
     if (adminView === 'partnerusers') {
-      const users = await api('/api/admin/partner-users', { headers: { 'x-admin-pw': adminPw } });
+      const users = await api('/api/admin/partner-users', { });
       const list = Array.isArray(users) ? users : [];
 
       html += '<div style="margin-bottom:12px">' +
@@ -2519,7 +2524,7 @@
     }
 
     if (adminView === 'analytics') {
-      const a = await api('/api/admin/analytics', { headers: { 'x-admin-pw': adminPw } });
+      const a = await api('/api/admin/analytics', { });
       const data = a && !a.error ? a : { filesVideosInviters: 0, partnerInviters: 0, totalDownloadEvents: 0, distinctDownloaders: 0, topDownloaded: [] };
 
       html += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:16px">' +
@@ -2555,7 +2560,7 @@
     }
 
     if (adminView === 'tickets') {
-      const tickets = await api('/api/admin/tickets', { headers: { 'x-admin-pw': adminPw } });
+      const tickets = await api('/api/admin/tickets', { });
       adminTicketsCache = Array.isArray(tickets) ? tickets : [];
 
       if (!adminOpenTicketId) {
@@ -2600,7 +2605,7 @@
     }
 
     if (adminView === 'photos') {
-      const approved = await api('/api/admin/photos/approved', { headers: { 'x-admin-pw': adminPw } });
+      const approved = await api('/api/admin/photos/approved', { });
       const approvedList = Array.isArray(approved) ? approved : [];
       if (!approvedList.length) {
         html += '<div class="empty"><div class="empty-icon">📸</div><div class="empty-text">No approved photos yet.</div></div>';
@@ -2673,7 +2678,7 @@
 
 
   async function adminToggleFeatured(id) {
-    const data = await api('/api/admin/skins/' + id + '/feature', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/skins/' + id + '/feature', { method: 'POST', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast(data.featured ? '⭐ Featured!' : '✖️ Unfeatured', 'success');
     await refreshAdmin(); loadSkins();
@@ -2681,7 +2686,7 @@
 
   async function adminDeleteSkin(id, name) {
     if (!confirm('Delete "' + name + '"?')) return;
-    const data = await api('/api/admin/skins/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/skins/' + id, { method: 'DELETE', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Skin deleted', 'success');
     loadStats(); await refreshAdmin(); loadSkins();
@@ -2692,7 +2697,7 @@
     if (!sid || !sid.trim()) return;
     const count = prompt('This will delete ALL skins from this session. Type the session ID again to confirm:');
     if (count !== sid.trim()) { showToast('❌ IDs do not match — cancelled', 'error'); return; }
-    const data = await api('/api/admin/skins/by-session/' + sid.trim(), { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/skins/by-session/' + sid.trim(), { method: 'DELETE', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Deleted ' + data.deleted + ' skins from session', 'success');
     loadStats(); await refreshAdmin(); loadSkins();
@@ -2704,7 +2709,7 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) { showToast('❌ Invalid format — use YYYY-MM-DD', 'error'); return; }
     const confirm1 = confirm('⚠️ This will permanently delete ALL skins submitted on ' + date.trim() + '.\n\nThis cannot be undone. Continue?');
     if (!confirm1) return;
-    const data = await api('/api/admin/skins/by-date/' + date.trim(), { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/skins/by-date/' + date.trim(), { method: 'DELETE', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Deleted ' + data.deleted + ' skins from ' + date.trim(), 'success');
     loadStats(); await refreshAdmin(); loadSkins();
@@ -2712,7 +2717,7 @@
 
   async function adminDeletePartnerUser(id, name) {
     if (!confirm('Delete Partner user "' + name + '"?\n\nThis will permanently delete their profile, all their requests and all their chat messages. This cannot be undone.')) return;
-    const data = await api('/api/admin/partner-users/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/partner-users/' + id, { method: 'DELETE', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Partner user deleted', 'success');
     await refreshAdmin();
@@ -2727,7 +2732,7 @@
     }
     const data = await api('/api/admin/partner-users/' + id + '/premium', {
       method: 'PATCH',
-      headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isPremium: makePremium, months })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
@@ -2738,8 +2743,7 @@
   async function adminRevokePremiumId(discordId) {
     if (!confirm('Remove Premium from this user?')) return;
     const data = await api('/api/admin/premium/' + discordId, {
-      method: 'DELETE',
-      headers: { 'x-admin-pw': adminPw }
+      method: 'DELETE', credentials: 'include'
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('Premium removed', 'success');
@@ -2749,7 +2753,7 @@
   async function premiumSearch() {
     const q = (document.getElementById('pm-search').value || '').trim();
     if (!q) return;
-    const results = await api('/api/admin/premium/search?q=' + encodeURIComponent(q), { headers: { 'x-admin-pw': adminPw } });
+    const results = await api('/api/admin/premium/search?q=' + encodeURIComponent(q), { });
     const el = document.getElementById('pm-search-results');
     if (!Array.isArray(results) || results.length === 0) {
       el.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:8px 0">No users found.</div>'; return;
@@ -2774,7 +2778,7 @@
     const months = parseInt(prompt('How many months?', '1')) || 1;
     const data = await api('/api/admin/premium/' + discordId, {
       method: 'POST',
-      headers: { 'x-admin-pw': adminPw, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ months })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
@@ -2787,14 +2791,14 @@
   async function adminGrantPremiumByDiscordId() { premiumSearch(); }
 
   async function adminApprovePhoto(id) {
-    const data = await api('/api/admin/photos/' + id + '/approve', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/photos/' + id + '/approve', { method: 'POST', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Photo approved!', 'success');
     await refreshAdmin();
   }
 
   async function adminRejectPhoto(id) {
-    const data = await api('/api/admin/photos/' + id + '/reject', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/photos/' + id + '/reject', { method: 'POST', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Photo rejected', 'success');
     await refreshAdmin();
@@ -2802,7 +2806,7 @@
 
   async function adminDeletePhoto(id) {
     if (!confirm('Remove this photo permanently?')) return;
-    const data = await api('/api/admin/photos/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/photos/' + id, { method: 'DELETE', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('🗑️ Photo removed', 'success');
     await refreshAdmin();
@@ -2824,8 +2828,7 @@
 
     function finish(fileData, mimeType) {
       api('/api/admin/media', {
-        method: 'POST',
-        headers: { 'x-admin-pw': adminPw },
+        method: 'POST', credentials: 'include',
         body: JSON.stringify({ title, type, mimeType: mimeType || '', fileData: fileData || '', externalUrl: externalUrl || '', isPreview })
       }).then(function(data) {
         btn.disabled = false; btn.textContent = '📤 Upload';
@@ -2849,7 +2852,7 @@
   }
 
   async function adminTogglePreview(id) {
-    const data = await api('/api/admin/media/' + id + '/preview', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/media/' + id + '/preview', { method: 'POST', credentials: 'include' });
     if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
     showToast(data.isPreview ? '⭐ Marked as preview' : '✖️ Removed from preview', 'success');
     await refreshAdmin();
@@ -2857,7 +2860,7 @@
 
   async function adminDeleteMedia(id, name) {
     if (!confirm('Delete "' + name + '" permanently?')) return;
-    const data = await api('/api/admin/media/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/media/' + id, { method: 'DELETE', credentials: 'include' });
     if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
     showToast('🗑️ Deleted', 'success');
     await refreshAdmin();
@@ -2868,7 +2871,7 @@
     const input = document.getElementById('tag-name-input');
     const name = input ? input.value.trim() : '';
     if (!name) { showToast('❌ Type a tag name first', 'error'); return; }
-    const data = await api('/api/admin/tags', { method: 'POST', headers: { 'x-admin-pw': adminPw }, body: JSON.stringify({ name: name }) });
+    const data = await api('/api/admin/tags', { method: 'POST', credentials: 'include', body: JSON.stringify({ name: name }) });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Tag created!', 'success');
     await loadTags();
@@ -2877,7 +2880,7 @@
 
   async function adminDeleteTag(id, name) {
     if (!confirm('Delete tag "' + name + '"? It will be removed from all skins.')) return;
-    const data = await api('/api/admin/tags/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/tags/' + id, { method: 'DELETE', credentials: 'include' });
     if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
     showToast('🗑️ Tag deleted', 'success');
     await loadTags();
@@ -2893,7 +2896,7 @@
     if (!name.trim()) { showToast('❌ Type a server name first', 'error'); return; }
     if (!inviteUrl.trim()) { showToast('❌ Add an invite link first', 'error'); return; }
     const data = await api('/api/admin/discord-partners', {
-      method: 'POST', headers: { 'x-admin-pw': adminPw },
+      method: 'POST', credentials: 'include',
       body: JSON.stringify({ name: name.trim(), inviteUrl: inviteUrl.trim(), iconUrl: iconUrl.trim(), description: description.trim() })
     });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
@@ -2903,7 +2906,7 @@
 
   async function adminDeleteDiscordPartner(id, name) {
     if (!confirm('Remove partner server "' + name + '"?')) return;
-    const data = await api('/api/admin/discord-partners/' + id, { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/discord-partners/' + id, { method: 'DELETE', credentials: 'include' });
     if (!data || data.error) { showToast('❌ Failed', 'error'); return; }
     showToast('🗑️ Partner server removed', 'success');
     await refreshAdmin();
@@ -2913,7 +2916,7 @@
     const input = document.getElementById('admin-reply-input');
     const reply = input ? input.value.trim() : '';
     if (!reply) { showToast('❌ Type a reply first', 'error'); return; }
-    const data = await api('/api/admin/tickets/' + id + '/reply', { method: 'POST', headers: { 'x-admin-pw': adminPw }, body: JSON.stringify({ reply }) });
+    const data = await api('/api/admin/tickets/' + id + '/reply', { method: 'POST', credentials: 'include', body: JSON.stringify({ reply }) });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     adminOpenTicketId = id; // stay in chat view
     await refreshAdmin();
@@ -2924,7 +2927,7 @@
     if (!confirm('Delete ALL ' + adminTicketsCache.length + ' tickets? This cannot be undone.')) return;
     const sure = prompt('Type DELETE to confirm deleting every ticket:');
     if (sure !== 'DELETE') { showToast('❌ Cancelled', 'error'); return; }
-    const data = await api('/api/admin/tickets', { method: 'DELETE', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/tickets', { method: 'DELETE', credentials: 'include' });
     if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
     showToast('🗑️ Deleted ' + (data.deleted || 0) + ' tickets', 'success');
     adminOpenTicketId = null;
@@ -2932,7 +2935,7 @@
   }
 
   async function adminCloseTicket(id) {
-    const data = await api('/api/admin/tickets/' + id + '/close', { method: 'POST', headers: { 'x-admin-pw': adminPw } });
+    const data = await api('/api/admin/tickets/' + id + '/close', { method: 'POST', credentials: 'include' });
     if (data.error) { showToast('❌ ' + data.error, 'error'); return; }
     showToast('✅ Ticket closed', 'success');
     adminOpenTicketId = null;
