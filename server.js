@@ -1525,6 +1525,19 @@ app.delete('/api/admin/tickets', adminAuth, async (req, res) => {
   res.json({ success: true, deleted: result.deletedCount || 0 });
 });
 
+// ─── Admin: Delete tickets before a given date ─────────────────
+// Body: { before: "2024-06-01" }  (ISO date string, inclusive of that day)
+app.delete('/api/admin/tickets/by-date', adminAuth, async (req, res) => {
+  const { before } = req.body;
+  if (!before) return res.status(400).json({ error: 'Missing "before" date' });
+  const cutoff = new Date(before);
+  if (isNaN(cutoff.getTime())) return res.status(400).json({ error: 'Invalid date' });
+  // include the full day: set to end of day UTC
+  cutoff.setUTCHours(23, 59, 59, 999);
+  const result = await Ticket.deleteMany({ createdAt: { $lte: cutoff } });
+  res.json({ success: true, deleted: result.deletedCount || 0 });
+});
+
 // ─── Admin: Preview pending photo ────────────────────────────
 app.get('/api/admin/photos/:id/preview', adminAuth, async (req, res) => {
   try {
