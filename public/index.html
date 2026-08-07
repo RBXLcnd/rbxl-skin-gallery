@@ -1748,6 +1748,7 @@
     else if (action === 'ticketreply') adminReplyTicket(id);
     else if (action === 'ticketclose') adminCloseTicket(id);
     else if (action === 'deletealltickets') adminDeleteAllTickets();
+    else if (action === 'deleteticketsbydatebtn') adminDeleteTicketsByDate();
     else if (action === 'openticket') openTicketChat(id);
     else if (action === 'backtotickets') renderTicketList();
     else if (action === 'adminopenticket') adminOpenTicketChat(id);
@@ -2564,7 +2565,16 @@
       adminTicketsCache = Array.isArray(tickets) ? tickets : [];
 
       if (!adminOpenTicketId) {
-        html += '<button class="btn btn-danger btn-sm btn-full" style="margin-bottom:10px" data-action="deletealltickets" ' + (!adminTicketsCache.length ? 'disabled' : '') + '>🗑️ Delete ALL tickets (' + adminTicketsCache.length + ')</button>';
+        var today = new Date().toISOString().slice(0, 10);
+        html += '<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;padding:10px;background:var(--surface2);border:1px solid var(--border);border-radius:10px">' +
+          '<div style="font-family:Syne,sans-serif;font-weight:700;font-size:12px;color:var(--muted)">🗑️ APAGAR TICKETS</div>' +
+          '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+            '<span style="font-size:12px;color:var(--muted);flex-shrink:0">Antes de:</span>' +
+            '<input type="date" id="ticket-delete-date" class="form-input" style="flex:1;min-width:130px;font-size:13px" max="' + today + '" value="' + today + '">' +
+            '<button class="btn btn-danger btn-sm" style="white-space:nowrap;flex-shrink:0" data-action="deleteticketsbydatebtn" ' + (!adminTicketsCache.length ? 'disabled' : '') + '>Apagar por data</button>' +
+          '</div>' +
+          '<button class="btn btn-danger btn-sm btn-full" data-action="deletealltickets" ' + (!adminTicketsCache.length ? 'disabled' : '') + '>🗑️ Apagar TODOS os tickets (' + adminTicketsCache.length + ')</button>' +
+        '</div>';
       }
 
       if (adminOpenTicketId) {
@@ -2924,12 +2934,26 @@
 
   async function adminDeleteAllTickets() {
     if (!adminTicketsCache.length) return;
-    if (!confirm('Delete ALL ' + adminTicketsCache.length + ' tickets? This cannot be undone.')) return;
-    const sure = prompt('Type DELETE to confirm deleting every ticket:');
-    if (sure !== 'DELETE') { showToast('❌ Cancelled', 'error'); return; }
+    if (!confirm('Apagar TODOS os ' + adminTicketsCache.length + ' tickets? Esta ação não pode ser desfeita.')) return;
+    const sure = prompt('Escreve DELETE para confirmar:');
+    if (sure !== 'DELETE') { showToast('❌ Cancelado', 'error'); return; }
     const data = await api('/api/admin/tickets', { method: 'DELETE', credentials: 'include' });
     if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
-    showToast('🗑️ Deleted ' + (data.deleted || 0) + ' tickets', 'success');
+    showToast('🗑️ ' + (data.deleted || 0) + ' tickets apagados', 'success');
+    adminOpenTicketId = null;
+    await refreshAdmin();
+  }
+
+  async function adminDeleteTicketsByDate() {
+    const input = document.getElementById('ticket-delete-date');
+    if (!input || !input.value) { showToast('❌ Seleciona uma data', 'error'); return; }
+    const dateStr = input.value; // "YYYY-MM-DD"
+    const readable = new Date(dateStr).toLocaleDateString('pt-PT', { day: '2-digit', month: 'long', year: 'numeric' });
+    if (!confirm('Apagar todos os tickets criados até ' + readable + ' (inclusive)? Esta ação não pode ser desfeita.')) return;
+    const data = await api('/api/admin/tickets/by-date', { method: 'DELETE', body: JSON.stringify({ before: dateStr }) });
+    if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
+    if ((data.deleted || 0) === 0) { showToast('ℹ️ Nenhum ticket encontrado antes dessa data', 'error'); return; }
+    showToast('🗑️ ' + data.deleted + ' ticket(s) apagados antes de ' + readable, 'success');
     adminOpenTicketId = null;
     await refreshAdmin();
   }
