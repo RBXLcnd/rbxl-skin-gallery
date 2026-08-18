@@ -341,7 +341,11 @@
   <!-- DISCOVER -->
   <div class="screen" id="screen-discover">
     <div id="credits-bar-discover" class="credits-bar" style="display:none"></div>
-    <div class="section-title">Discover People</div>
+    <div class="section-title" style="display:flex;align-items:center;justify-content:space-between">
+      <span>Discover People</span>
+      <button class="btn btn-ghost btn-sm" onclick="toggleDiscoverFilters()">🎚️ Filters</button>
+    </div>
+    <div id="discover-filters-panel" style="display:none;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px"></div>
     <div id="discover-list"><div class="loading-center"><span class="spinner"></span></div></div>
   </div>
 
@@ -765,6 +769,107 @@ async function loadDiscover() {
   discoverPool = Array.isArray(data) ? data : [];
   discoverIdx = 0;
   renderDiscover();
+}
+
+// ── Discovery filters (Premium) ──────────────────────────────────
+let filtersOpen = false;
+
+function toggleDiscoverFilters() {
+  filtersOpen = !filtersOpen;
+  const panel = document.getElementById('discover-filters-panel');
+  panel.style.display = filtersOpen ? '' : 'none';
+  if (filtersOpen) renderDiscoverFilters();
+}
+
+function renderDiscoverFilters() {
+  const panel = document.getElementById('discover-filters-panel');
+
+  if (!ME.isPremium) {
+    panel.innerHTML = `
+      <div style="text-align:center;padding:6px 0">
+        <div style="font-size:28px;margin-bottom:6px">🔒</div>
+        <div style="font-weight:700;margin-bottom:4px">Filters are a Premium perk</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Upgrade to filter people you discover by gender, age range and platform — on the site or with <code>/partner-filters</code> in Discord.</div>
+      </div>`;
+    return;
+  }
+
+  const f = ME.filters || { gender: '', minAge: null, maxAge: null, platform: '' };
+  panel.innerHTML = `
+    <div class="form-group">
+      <label class="form-label">Gender</label>
+      <select class="form-select" id="filter-gender">
+        <option value="">Any</option>
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Non-binary">Non-binary</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:10px">
+      <div class="form-group" style="flex:1">
+        <label class="form-label">Min Age</label>
+        <input class="form-input" id="filter-min-age" type="number" min="18" max="99" placeholder="18">
+      </div>
+      <div class="form-group" style="flex:1">
+        <label class="form-label">Max Age</label>
+        <input class="form-input" id="filter-max-age" type="number" min="18" max="99" placeholder="99">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Platform</label>
+      <select class="form-select" id="filter-platform">
+        <option value="">Any</option>
+        <option value="mobile">📱 Mobile</option>
+        <option value="pc">💻 PC (Studio)</option>
+        <option value="both">🔀 Both</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-primary btn-full" onclick="saveDiscoverFilters()">✅ Apply</button>
+      <button class="btn btn-ghost" onclick="clearDiscoverFilters()">✕ Clear</button>
+    </div>
+    <div id="filters-error" class="error-msg"></div>`;
+
+  document.getElementById('filter-gender').value = f.gender || '';
+  document.getElementById('filter-platform').value = f.platform || '';
+  if (f.minAge != null) document.getElementById('filter-min-age').value = f.minAge;
+  if (f.maxAge != null) document.getElementById('filter-max-age').value = f.maxAge;
+}
+
+async function saveDiscoverFilters() {
+  const gender   = document.getElementById('filter-gender').value;
+  const platform = document.getElementById('filter-platform').value;
+  const minAgeV  = document.getElementById('filter-min-age').value;
+  const maxAgeV  = document.getElementById('filter-max-age').value;
+
+  const data = await api('/api/partner/filters', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      gender, platform,
+      minAge: minAgeV === '' ? null : parseInt(minAgeV),
+      maxAge: maxAgeV === '' ? null : parseInt(maxAgeV),
+    })
+  });
+  const errEl = document.getElementById('filters-error');
+  if (data.error) { if (errEl) errEl.textContent = '❌ ' + data.error; return; }
+  if (errEl) errEl.textContent = '';
+  ME.filters = data.filters;
+  showToast('✅ Filters applied!', 'ok');
+  toggleDiscoverFilters();
+  loadDiscover();
+}
+
+async function clearDiscoverFilters() {
+  const data = await api('/api/partner/filters', {
+    method: 'PATCH',
+    body: JSON.stringify({ gender: '', platform: '', minAge: null, maxAge: null })
+  });
+  if (data.error) { showToast('❌ ' + data.error, 'err'); return; }
+  ME.filters = data.filters;
+  showToast('🗑️ Filters cleared.', '');
+  toggleDiscoverFilters();
+  loadDiscover();
 }
 
 function renderDiscover() {
