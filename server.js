@@ -255,11 +255,21 @@ const partnerMessageSchema = new mongoose.Schema({
 partnerMessageSchema.index({ chatId: 1, createdAt: 1 });
 const PartnerMessage = mongoose.model('PartnerMessage', partnerMessageSchema);
 
+// Tracks, per user and per chat, the last time that user viewed the chat —
+// used to work out how many messages they still haven't seen.
+const partnerChatReadSchema = new mongoose.Schema({
+  userId:     { type: String, required: true },
+  chatId:     { type: String, required: true },
+  lastReadAt: { type: Date, default: Date.now },
+});
+partnerChatReadSchema.index({ userId: 1, chatId: 1 }, { unique: true });
+const PartnerChatRead = mongoose.model('PartnerChatRead', partnerChatReadSchema);
+
 // ─── Premium Notification Queue ───────────────────────────────
 // Server.js writes here; bot.js polls and sends the DMs.
 const premiumNotifSchema = new mongoose.Schema({
   discordId: { type: String, required: true },
-  type:      { type: String, required: true }, // 'request_received' | 'request_accepted' | 'ticket_reply'
+  type:      { type: String, required: true }, // 'request_received' | 'request_accepted' | 'ticket_reply' | 'new_message'
   text:      { type: String, required: true },
   sent:      { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now }
@@ -2087,12 +2097,22 @@ app.get('/api/partner/chats', async (req, res) => {
   const partnerIds = accepted.map(r => r.fromId === user.id ? r.toId : r.fromId);
   const partners = await PartnerUser.find({ id: { $in: partnerIds } }).lean();
   const pMap = {}; partners.forEach(p => { pMap[p.id] = p; });
-  // Get last message for each chat
+  // Get last message + unread count for each chat
   const chats = await Promise.all(accepted.map(async r => {
     const pid = r.fromId === user.id ? r.toId : r.fromId;
     const cid = pChatId(user.id, pid);
-    const last = await PartnerMessage.findOne({ chatId: cid }).sort({ createdAt: -1 }).lean();
-    return { chatId: cid, partner: pMap[pid] ? publicPU(pMap[pid], user.id) : null, lastMessage: last ? { text: last.text, createdAt: last.createdAt, own: last.fromId === user.id } : null };
+    const [last, read] = await Promise.all([
+      PartnerMessage.findOne({ chatId: cid }).sort({ createdAt: -1 }).lean(),
+      PartnerChatRead.findOne({ userId: user.id, chatId: cid }).lean(),
+    ]);
+    const lastReadAt = read ? read.lastReadAt : new Date(0);
+    const unread = await PartnerMessage.countDocuments({ chatId: cid, fromId: pid, createdAt: { $gt: lastReadAt } });
+    return {
+      chatId: cid,
+      partner: pMap[pid] ? publicPU(pMap[pid], user.id) : null,
+      lastMessage: last ? { text: last.text, createdAt: last.createdAt, own: last.fromId === user.id } : null,
+      unread,
+    };
   }));
   res.json(chats);
 });
@@ -2101,6 +2121,13 @@ app.get('/api/partner/chat/:chatId/messages', async (req, res) => {
   const user = await requirePUComplete(req, res); if (!user) return;
   if (!await verifyChatAccess(user.id, req.params.chatId)) return res.status(403).json({ error: 'Forbidden' });
   const msgs = await PartnerMessage.find({ chatId: req.params.chatId }).sort({ createdAt: 1 }).limit(200).lean();
+  // The user is actively looking at this chat now — mark it as read so
+  // unread badges/DM notifications reset.
+  await PartnerChatRead.findOneAndUpdate(
+    { userId: user.id, chatId: req.params.chatId },
+    { lastReadAt: new Date() },
+    { upsert: true }
+  );
   res.json(msgs.map(m => ({ id: m.id, fromId: m.fromId, text: m.text, createdAt: m.createdAt, own: m.fromId === user.id })));
 });
 
@@ -2110,8 +2137,37 @@ app.post('/api/partner/chat/:chatId/messages', async (req, res) => {
   const { text } = req.body;
   if (!text?.trim()) return res.status(400).json({ error: 'Empty message' });
   const msg = await PartnerMessage.create({ id: generateId(), chatId: req.params.chatId, fromId: user.id, text: text.trim().slice(0, 1000) });
+
+  // Notify the other person that they have a message waiting for them.
+  notifyUnseenMessage(req.params.chatId, user).catch(e => console.error('notifyUnseenMessage error:', e.message));
+
   res.status(201).json({ id: msg.id, fromId: msg.fromId, text: msg.text, createdAt: msg.createdAt, own: true });
 });
+
+// Queues a Discord DM to the *other* participant of `chatId` if the message
+// that was just sent by `sender` is the first message they haven't seen yet
+// (i.e. they didn't already have unread messages waiting). This avoids
+// firing a DM for every single message when someone sends several in a row.
+async function notifyUnseenMessage(chatId, sender) {
+  const [a, b] = chatId.split('_');
+  const recipientId = a === sender.id ? b : a;
+
+  const read = await PartnerChatRead.findOne({ userId: recipientId, chatId }).lean();
+  const lastReadAt = read ? read.lastReadAt : new Date(0);
+
+  const unseenCount = await PartnerMessage.countDocuments({
+    chatId, fromId: sender.id, createdAt: { $gt: lastReadAt }
+  });
+  if (unseenCount !== 1) return; // 0 shouldn't happen here; >1 means they were already notified
+
+  const recipient = await PartnerUser.findOne({ id: recipientId });
+  if (!recipient) return;
+
+  await queuePremiumNotif(recipient, 'new_message',
+    `💬 **${sender.displayName}** enviou-te uma mensagem no Partner Match!\n` +
+    `Vai ao site para ver e responder:\nhttps://rbxl-skin-gallery.onrender.com/partner`
+  );
+}
 
 // ── Admin: Partner Users ──────────────────────────────────────
 app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
