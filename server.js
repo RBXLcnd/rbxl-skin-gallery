@@ -216,6 +216,13 @@ const partnerUserSchema = new mongoose.Schema({
   lastSeen:       { type: Date, default: Date.now },
   isPremium:      { type: Boolean, default: false },
   premiumUntil:   { type: Date, default: null },
+  // Filtros de descoberta — só têm efeito para utilizadores premium
+  // (ver isPremiumActive), mas ficam gravados mesmo que a subscrição
+  // expire entretanto, para reaparecerem se a pessoa renovar.
+  filterGender:   { type: String, default: '' },
+  filterMinAge:   { type: Number, default: null },
+  filterMaxAge:   { type: Number, default: null },
+  filterPlatform: { type: String, enum: ['', 'mobile', 'pc', 'both'], default: '' },
   // Token de sessão aleatório — separado do id público para que saber o id
   // de um utilizador não dê acesso à sua conta. Gerado no login via Discord OAuth.
   sessionToken:   { type: String, default: '', index: true }
@@ -1948,7 +1955,10 @@ app.get('/api/partner/session', async (req, res) => {
 // ── Profile ───────────────────────────────────────────────────
 app.get('/api/partner/me', async (req, res) => {
   const user = await requirePU(req, res); if (!user) return;
-  res.json({ ...publicPU(user, user.id), email: user.email, requestCredits: user.requestCredits, requestsToday: user.requestsToday, premiumUntil: user.premiumUntil || null });
+  res.json({
+    ...publicPU(user, user.id), email: user.email, requestCredits: user.requestCredits, requestsToday: user.requestsToday, premiumUntil: user.premiumUntil || null,
+    filters: { gender: user.filterGender || '', minAge: user.filterMinAge ?? null, maxAge: user.filterMaxAge ?? null, platform: user.filterPlatform || '' },
+  });
 });
 
 app.patch('/api/partner/me', async (req, res) => {
@@ -1986,6 +1996,38 @@ app.patch('/api/partner/me', async (req, res) => {
   res.json({ ok: true, ...publicPU(user, user.id) });
 });
 
+// PATCH /api/partner/filters — set discovery filters (gender/age/platform).
+// [Premium] Free users get a 403; the frontend hides the UI for them too,
+// but this is enforced server-side regardless.
+app.patch('/api/partner/filters', async (req, res) => {
+  const user = await requirePUComplete(req, res); if (!user) return;
+  if (!isPremiumActive(user)) {
+    return res.status(403).json({ error: 'Discovery filters are a Premium perk.' });
+  }
+  const { gender, minAge, maxAge, platform } = req.body;
+
+  if (gender !== undefined) user.filterGender = (gender || '').trim().slice(0, 20);
+
+  if (platform !== undefined) {
+    if (!['', 'mobile', 'pc', 'both'].includes(platform)) return res.status(400).json({ error: 'Invalid platform value' });
+    user.filterPlatform = platform;
+  }
+
+  const clampAge = v => Math.min(99, Math.max(18, parseInt(v)));
+  if (minAge !== undefined) user.filterMinAge = (minAge === null || minAge === '') ? null : clampAge(minAge);
+  if (maxAge !== undefined) user.filterMaxAge = (maxAge === null || maxAge === '') ? null : clampAge(maxAge);
+
+  if (user.filterMinAge != null && user.filterMaxAge != null && user.filterMinAge > user.filterMaxAge) {
+    return res.status(400).json({ error: '"Min age" can\'t be greater than "max age".' });
+  }
+
+  await user.save();
+  res.json({
+    ok: true,
+    filters: { gender: user.filterGender || '', minAge: user.filterMinAge ?? null, maxAge: user.filterMaxAge ?? null, platform: user.filterPlatform || '' },
+  });
+});
+
 // ── Discover ─────────────────────────────────────────────────
 app.get('/api/partner/discover', async (req, res) => {
   const user = await requirePUComplete(req, res); if (!user) return;
@@ -1997,10 +2039,24 @@ app.get('/api/partner/discover', async (req, res) => {
   // Fetch candidates — premium users are boosted to the top and appear
   // roughly 3x more often by being duplicated in the list before shuffle.
   const now = new Date();
-  const candidates = await PartnerUser.find({
-    id: { $nin: [...seenIds] },
-    displayName: { $ne: '' }
-  }).sort({ lastSeen: -1 }).limit(200).lean();
+
+  const query = { id: { $nin: [...seenIds] }, displayName: { $ne: '' } };
+
+  // Discovery filters — premium perk only.
+  if (isPremiumActive(user)) {
+    if (user.filterGender) query.gender = user.filterGender;
+    if (user.filterPlatform) {
+      // Someone who plays "both" still counts as a match for a mobile-only
+      // or pc-only filter; only an exact "both" filter needs an exact match.
+      query.platform = user.filterPlatform === 'both' ? 'both' : { $in: [user.filterPlatform, 'both'] };
+    }
+    const ageFilter = {};
+    if (user.filterMinAge != null) ageFilter.$gte = user.filterMinAge;
+    if (user.filterMaxAge != null) ageFilter.$lte = user.filterMaxAge;
+    if (Object.keys(ageFilter).length) query.age = ageFilter;
+  }
+
+  const candidates = await PartnerUser.find(query).sort({ lastSeen: -1 }).limit(200).lean();
 
   const premium = candidates.filter(u => u.isPremium && u.premiumUntil && new Date(u.premiumUntil) > now);
   const regular = candidates.filter(u => !u.isPremium || !u.premiumUntil || new Date(u.premiumUntil) <= now);
