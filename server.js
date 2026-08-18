@@ -1412,11 +1412,11 @@ app.delete('/api/admin/skins/by-session/:sessionId', adminAuth, async (req, res)
 app.delete('/api/admin/skins/by-date/:date', adminAuth, async (req, res) => {
   const data = req.params.date;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) {
-    return res.status(400).json({ error: 'Formato inválido — usa YYYY-MM-DD (ex: 2026-08-01)' });
+    return res.status(400).json({ error: 'Invalid format — use YYYY-MM-DD (e.g. 2026-08-01)' });
   }
   const inicio = new Date(`${data}T00:00:00.000Z`);
   const fim    = new Date(`${data}T23:59:59.999Z`);
-  if (isNaN(inicio.getTime())) return res.status(400).json({ error: 'Data inválida.' });
+  if (isNaN(inicio.getTime())) return res.status(400).json({ error: 'Invalid date.' });
   const result = await Skin.deleteMany({
     createdAt: { $gte: inicio.toISOString(), $lte: fim.toISOString() }
   });
@@ -1518,8 +1518,8 @@ app.post('/api/admin/tickets/:id/reply', adminAuth, async (req, res) => {
     const pmUser = await PartnerUser.findOne({ discordId: ticket.discordId }).lean();
     if (pmUser) {
       queuePremiumNotif(pmUser, 'ticket_reply',
-        `📬 O teu ticket **"${ticket.subject}"** recebeu uma resposta!\n` +
-        `Vai ao site para ver a resposta:\nhttps://rbxl-skin-gallery.onrender.com`
+        `📬 Your ticket **"${ticket.subject}"** got a reply!\n` +
+        `Go to the site to see the reply:\nhttps://rbxl-skin-gallery.onrender.com`
       ).catch(() => {});
     }
   }
@@ -2098,8 +2098,8 @@ app.post('/api/partner/request', async (req, res) => {
   const request = await PartnerRequest.create({ id: generateId(), fromId: user.id, toId });
   // Notify the recipient via Discord DM if they are premium
   queuePremiumNotif(target, 'request_received',
-    `💌 **${user.displayName}** enviou-te um pedido de parceiro!\n` +
-    `Vai ao separador 📬 **Inbox** no site para aceitar ou recusar:\nhttps://rbxl-skin-gallery.onrender.com/partner`
+    `💌 **${user.displayName}** sent you a partner request!\n` +
+    `Go to the 📬 **Inbox** tab on the site to accept or decline:\nhttps://rbxl-skin-gallery.onrender.com/partner`
   ).catch(() => {});
   // creditsLeft is null for premium users to signal "unlimited" to the frontend
   const creditsLeft = isPremiumActive(user) ? null : (user.requestCredits - user.requestsToday);
@@ -2126,8 +2126,8 @@ app.post('/api/partner/request/:id/respond', async (req, res) => {
     const sender = await PartnerUser.findOne({ id: request.fromId });
     if (sender) {
       queuePremiumNotif(sender, 'request_accepted',
-        `🎉 **${user.displayName}** aceitou o teu pedido de parceiro!\n` +
-        `Vai ao site para começar a conversar:\nhttps://rbxl-skin-gallery.onrender.com/partner`
+        `🎉 **${user.displayName}** accepted your partner request!\n` +
+        `Go to the site to start chatting:\nhttps://rbxl-skin-gallery.onrender.com/partner`
       ).catch(() => {});
     }
   }
@@ -2220,8 +2220,8 @@ async function notifyUnseenMessage(chatId, sender) {
   if (!recipient) return;
 
   await queuePremiumNotif(recipient, 'new_message',
-    `💬 **${sender.displayName}** enviou-te uma mensagem no Partner Match!\n` +
-    `Vai ao site para ver e responder:\nhttps://rbxl-skin-gallery.onrender.com/partner`
+    `💬 **${sender.displayName}** sent you a message on Partner Match!\n` +
+    `Go to the site to view it and reply:\nhttps://rbxl-skin-gallery.onrender.com/partner`
   );
 }
 
