@@ -1757,6 +1757,7 @@
     else if (action === 'deletetag') adminDeleteTag(id, btn.dataset.name);
     else if (action === 'creatediscordpartner') adminCreateDiscordPartner();
     else if (action === 'deletediscordpartner') adminDeleteDiscordPartner(id, btn.dataset.name);
+    else if (action === 'sendbroadcast') adminSendBroadcast();
   });
 
   // ── Photos ───────────────────────────────────────────────────
@@ -2238,7 +2239,7 @@
     }
   }
 
-  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags' | 'discord' | 'partnerusers'
+  let adminView = 'skins'; // 'skins' | 'tickets' | 'photos' | 'media' | 'tags' | 'discord' | 'partnerusers' | 'broadcast'
   let adminTicketsCache = [];
   let adminOpenTicketId = null;
   // The skins list used to be fetched and rendered *all at once* (every
@@ -2248,6 +2249,7 @@
   let adminSkinsPage = 1;
   let adminSkinsSearch = '';
   const ADMIN_SKINS_PAGE_SIZE = 60;
+  const BROADCAST_MAX_LENGTH = 1500; // must match server.js's limit
 
   function adminOpenTicketChat(id) {
     adminOpenTicketId = id;
@@ -2376,6 +2378,7 @@
       '<button class="filter-pill' + (adminView==='tags'?' active':'') + '" data-action="adminview" data-view="tags">🏷️ Tags</button>' +
       '<button class="filter-pill' + (adminView==='discord'?' active':'') + '" data-action="adminview" data-view="discord">🎧 Discord Partners</button>' +
       '<button class="filter-pill' + (adminView==='partnerusers'?' active':'') + '" data-action="adminview" data-view="partnerusers">💑 Partner Users</button>' +
+      '<button class="filter-pill' + (adminView==='broadcast'?' active':'') + '" data-action="adminview" data-view="broadcast">📢 Broadcast</button>' +
       '<button class="filter-pill' + (adminView==='analytics'?' active':'') + '" data-action="adminview" data-view="analytics">📊 Analytics</button>' +
       '</div>';
 
@@ -2519,6 +2522,34 @@
             '</div>';
           }).join('') + '</div>';
       }
+
+      el.innerHTML = html;
+      return;
+    }
+
+    if (adminView === 'broadcast') {
+      const users = await api('/api/admin/partner-users', { });
+      const list = Array.isArray(users) ? users : [];
+      const reachable = list.filter(function(u) { return u.discordId; }).length;
+
+      html += '<div class="form-card" style="margin-bottom:14px">' +
+        '<div class="form-title">📢 Message Everyone</div>' +
+        '<div style="font-size:12px;color:var(--muted);margin-bottom:10px">' +
+          'Sends a Discord DM to every Partner Match user with a linked Discord account — ' +
+          '<strong>' + reachable + ' of ' + list.length + '</strong> people right now. ' +
+          'Not gated by Premium; everyone gets it.' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Message</label>' +
+          '<textarea class="form-input" id="broadcast-msg-input" rows="5" maxlength="' + BROADCAST_MAX_LENGTH + '" ' +
+          'placeholder="e.g. Partner Match is getting a new feature next week — stay tuned! 🎉" ' +
+          'oninput="document.getElementById(&quot;broadcast-char-count&quot;).textContent = this.value.length"></textarea>' +
+          '<div style="text-align:right;font-size:11px;color:var(--muted);margin-top:2px">' +
+            '<span id="broadcast-char-count">0</span> / ' + BROADCAST_MAX_LENGTH +
+          '</div>' +
+        '</div>' +
+        '<button class="btn btn-primary btn-full" data-action="sendbroadcast">📢 Send to Everyone</button>' +
+        '</div>';
 
       el.innerHTML = html;
       return;
@@ -2898,6 +2929,20 @@
   }
 
   // ── Admin: Discord Partners ───────────────────────────────────
+  async function adminSendBroadcast() {
+    const input = document.getElementById('broadcast-msg-input');
+    const message = input ? input.value.trim() : '';
+    if (!message) { showToast('❌ Type a message first', 'error'); return; }
+    if (message.length > BROADCAST_MAX_LENGTH) { showToast('❌ Message is too long', 'error'); return; }
+    if (!confirm('Send this message to EVERY Partner Match user via Discord DM? This cannot be undone.')) return;
+    const data = await api('/api/admin/broadcast', { method: 'POST', credentials: 'include', body: JSON.stringify({ message }) });
+    if (!data || data.error) { showToast('❌ ' + (data && data.error || 'Failed'), 'error'); return; }
+    showToast('📢 Queued for ' + data.count + ' user(s)!', 'success');
+    if (input) input.value = '';
+    const counter = document.getElementById('broadcast-char-count');
+    if (counter) counter.textContent = '0';
+  }
+
   async function adminCreateDiscordPartner() {
     const name = (document.getElementById('discord-name-input') || {}).value || '';
     const inviteUrl = (document.getElementById('discord-invite-input') || {}).value || '';
