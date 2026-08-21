@@ -276,7 +276,7 @@ const PartnerChatRead = mongoose.model('PartnerChatRead', partnerChatReadSchema)
 // Server.js writes here; bot.js polls and sends the DMs.
 const premiumNotifSchema = new mongoose.Schema({
   discordId: { type: String, required: true },
-  type:      { type: String, required: true }, // 'request_received' | 'request_accepted' | 'ticket_reply' | 'new_message'
+  type:      { type: String, required: true }, // 'request_received' | 'request_accepted' | 'ticket_reply' | 'new_message' | 'admin_broadcast'
   text:      { type: String, required: true },
   sent:      { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now }
@@ -2245,7 +2245,27 @@ app.get('/api/admin/partner-users', adminAuth, async (req, res) => {
   })));
 });
 
-// PATCH /api/admin/partner-users/:id/premium — grant or revoke premium by internal id
+// POST /api/admin/broadcast — send a custom Discord DM to every Partner Match
+// user who has a Discord ID, regardless of premium status. Reuses the same
+// PremiumNotif queue that bot.js already polls, just with its own notif type
+// and without the isPremiumActive() gate that queuePremiumNotif() enforces.
+const BROADCAST_MAX_LENGTH = 1500; // keep well under Discord's 2000-char DM limit
+app.post('/api/admin/broadcast', adminAuth, async (req, res) => {
+  const { message } = req.body;
+  const text = (message || '').trim();
+  if (!text) return res.status(400).json({ error: 'Message is required' });
+  if (text.length > BROADCAST_MAX_LENGTH) {
+    return res.status(400).json({ error: `Message is too long (max ${BROADCAST_MAX_LENGTH} characters)` });
+  }
+
+  const recipients = await PartnerUser.find({ discordId: { $ne: null } }, { discordId: 1 }).lean();
+  if (!recipients.length) return res.json({ ok: true, count: 0 });
+
+  const dmText = `📢 **Message from the RBXL team:**\n${text}`;
+  const docs = recipients.map(u => ({ discordId: u.discordId, type: 'admin_broadcast', text: dmText }));
+  await PremiumNotif.insertMany(docs);
+  res.json({ ok: true, count: docs.length });
+});
 app.patch('/api/admin/partner-users/:id/premium', adminAuth, async (req, res) => {
   const user = await PartnerUser.findOne({ id: req.params.id });
   if (!user) return res.status(404).json({ error: 'Partner user not found' });
