@@ -2549,6 +2549,7 @@
           '</div>' +
         '</div>' +
         '<button class="btn btn-primary btn-full" data-action="sendbroadcast">📢 Send to Everyone</button>' +
+        '<div id="broadcast-progress" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>' +
         '</div>';
 
       el.innerHTML = html;
@@ -2929,6 +2930,7 @@
   }
 
   // ── Admin: Discord Partners ───────────────────────────────────
+  let broadcastPollTimer = null;
   async function adminSendBroadcast() {
     const input = document.getElementById('broadcast-msg-input');
     const message = input ? input.value.trim() : '';
@@ -2941,6 +2943,27 @@
     if (input) input.value = '';
     const counter = document.getElementById('broadcast-char-count');
     if (counter) counter.textContent = '0';
+    if (data.broadcastId) watchBroadcastProgress(data.broadcastId, data.count);
+  }
+
+  function watchBroadcastProgress(broadcastId, total) {
+    clearInterval(broadcastPollTimer);
+    const render = function(delivered, failed, tot, done) {
+      const el = document.getElementById('broadcast-progress');
+      if (!el) { clearInterval(broadcastPollTimer); return false; } // left the tab — stop polling
+      const failedPart = failed ? (', ⚠️ ' + failed + ' failed (no shared server / DMs closed)') : '';
+      el.textContent = done
+        ? '✅ Done — ' + delivered + ' / ' + tot + ' delivered' + failedPart + '.'
+        : '📬 Delivering… ' + delivered + ' / ' + tot + ' so far' + failedPart + ' (checks every 5s).';
+      return true;
+    };
+    if (!render(0, 0, total, false)) return;
+    broadcastPollTimer = setInterval(async function() {
+      const status = await api('/api/admin/broadcast/' + broadcastId + '/status', { });
+      if (!status || status.error) { clearInterval(broadcastPollTimer); return; }
+      const alive = render(status.delivered, status.failed, status.total, status.done);
+      if (!alive || status.done) clearInterval(broadcastPollTimer);
+    }, 5000);
   }
 
   async function adminCreateDiscordPartner() {
