@@ -278,7 +278,9 @@ const premiumNotifSchema = new mongoose.Schema({
   discordId: { type: String, required: true },
   type:      { type: String, required: true }, // 'request_received' | 'request_accepted' | 'ticket_reply' | 'new_message' | 'admin_broadcast'
   text:      { type: String, required: true },
-  sent:      { type: Boolean, default: false },
+  sent:      { type: Boolean, default: false }, // true once bot.js has attempted this notif (doesn't mean it succeeded — see 'delivered')
+  broadcastId: { type: String, default: null }, // groups all notifs from one admin broadcast, for progress tracking
+  delivered: { type: Boolean, default: null },  // set by bot.js after attempting: true = DM sent, false = failed (e.g. no shared server, DMs closed), null = not attempted yet
   createdAt: { type: Date, default: Date.now }
 });
 const PremiumNotif = mongoose.model('PremiumNotif', premiumNotifSchema);
@@ -2259,12 +2261,27 @@ app.post('/api/admin/broadcast', adminAuth, async (req, res) => {
   }
 
   const recipients = await PartnerUser.find({ discordId: { $ne: null } }, { discordId: 1 }).lean();
-  if (!recipients.length) return res.json({ ok: true, count: 0 });
+  if (!recipients.length) return res.json({ ok: true, count: 0, broadcastId: null });
 
+  const broadcastId = uuidv4();
   const dmText = `📢 **Message from the RBXL team:**\n${text}`;
-  const docs = recipients.map(u => ({ discordId: u.discordId, type: 'admin_broadcast', text: dmText }));
+  const docs = recipients.map(u => ({ discordId: u.discordId, type: 'admin_broadcast', text: dmText, broadcastId }));
   await PremiumNotif.insertMany(docs);
-  res.json({ ok: true, count: docs.length });
+  res.json({ ok: true, count: docs.length, broadcastId });
+});
+
+// GET /api/admin/broadcast/:broadcastId/status — how many DMs from a given
+// broadcast have actually been attempted, delivered, or failed (e.g. the
+// recipient shares no server with the bot, or has DMs closed).
+app.get('/api/admin/broadcast/:broadcastId/status', adminAuth, async (req, res) => {
+  const [total, attempted, delivered, failed] = await Promise.all([
+    PremiumNotif.countDocuments({ broadcastId: req.params.broadcastId }),
+    PremiumNotif.countDocuments({ broadcastId: req.params.broadcastId, sent: true }),
+    PremiumNotif.countDocuments({ broadcastId: req.params.broadcastId, delivered: true }),
+    PremiumNotif.countDocuments({ broadcastId: req.params.broadcastId, delivered: false })
+  ]);
+  if (total === 0) return res.status(404).json({ error: 'Broadcast not found' });
+  res.json({ total, attempted, delivered, failed, done: attempted === total });
 });
 app.patch('/api/admin/partner-users/:id/premium', adminAuth, async (req, res) => {
   const user = await PartnerUser.findOne({ id: req.params.id });
