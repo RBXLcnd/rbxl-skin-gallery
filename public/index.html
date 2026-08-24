@@ -1263,13 +1263,18 @@
   </div>
 </div>
 
-  <!-- Right sidebar: intentionally left empty for now.
-       Do NOT paste the same zone key here as the left sidebar —
-       loading one zone code twice on the same page counts as duplicate/inflated
-       impressions and can get the account flagged for fraud.
-       Get a SECOND, distinct zone key for this slot, then add its own
-       <script>atOptions=...</script> + invoke.js pair here. -->
-  <div class="sidebar-ad"></div>
+  <div class="sidebar-ad">
+    <script>
+      atOptions = {
+        'key' : '178735b5a27932404f0e96b22cd9f707',
+        'format' : 'iframe',
+        'height' : 600,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script src="https://www.highrevenueformat.com/178735b5a27932404f0e96b22cd9f707/invoke.js"></script>
+  </div>
 </div>
 
 <!-- 468x60 lands here on desktop (bottom) — filled in by script below -->
