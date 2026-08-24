@@ -1022,6 +1022,20 @@
 </head>
 <body>
 
+<!-- Ad Top: 728x90 desktop only -->
+<div class="ad-top">
+  <script>
+    atOptions = {
+      'key' : '2e9a92debdade6b7df90305dfbf2f68c',
+      'format' : 'iframe',
+      'height' : 90,
+      'width' : 728,
+      'params' : {}
+    };
+  </script>
+  <script src="https://www.highperformanceformat.com/2e9a92debdade6b7df90305dfbf2f68c/invoke.js"></script>
+</div>
+
 <!-- Disclaimer Modal -->
 <div class="disclaimer-overlay" id="disclaimer-overlay">
   <div class="disclaimer-box">
@@ -1057,7 +1071,18 @@
 <div class="ad-bottom" id="ad-468-mobile-slot" style="display:none"></div>
 
 <div class="page-layout">
-  <div class="sidebar-ad"></div>
+  <div class="sidebar-ad">
+    <script>
+      atOptions = {
+        'key' : 'd933e6c9ace90d937b17936efe599539',
+        'format' : 'iframe',
+        'height' : 300,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script src="https://www.highperformanceformat.com/d933e6c9ace90d937b17936efe599539/invoke.js"></script>
+  </div>
 
   <div class="container">
   <nav class="tabs">
@@ -1250,7 +1275,24 @@
 <!-- 468x60 lands here on desktop (bottom) — filled in by script below -->
 <div class="ad-bottom" id="ad-468-desktop-slot"></div>
 
-
+<script>
+(function() {
+  var isMobile = window.matchMedia('(max-width: 740px)').matches;
+  var slotId = isMobile ? 'ad-468-mobile-slot' : 'ad-468-desktop-slot';
+  var otherId = isMobile ? 'ad-468-desktop-slot' : 'ad-468-mobile-slot';
+  var other = document.getElementById(otherId);
+  if (other) other.remove();
+  var slot = document.getElementById(slotId);
+  if (!slot) return;
+  slot.style.display = 'flex';
+  var opts = document.createElement('script');
+  opts.textContent = "atOptions = {'key':'4487882329d420acf045e17e8ffcecd9','format':'iframe','height':60,'width':468,'params':{}};";
+  slot.appendChild(opts);
+  var loader = document.createElement('script');
+  loader.src = 'https://www.highperformanceformat.com/4487882329d420acf045e17e8ffcecd9/invoke.js';
+  slot.appendChild(loader);
+})();
+</script>
 
 <!-- Edit Description Modal -->
 <div class="modal-overlay" id="edit-overlay">
@@ -1336,6 +1378,7 @@
 
 <!-- Ad Native: all screens -->
 <div class="ad-native">
+  <script async="async" data-cfasync="false" src="https://pl30208483.effectivecpmnetwork.com/17763eb605bc0c3c9e5ff56809bc39b6/invoke.js"></script>
   <div id="container-17763eb605bc0c3c9e5ff56809bc39b6"></div>
 </div>
 
