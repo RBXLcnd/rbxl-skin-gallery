@@ -285,6 +285,35 @@ const premiumNotifSchema = new mongoose.Schema({
 });
 const PremiumNotif = mongoose.model('PremiumNotif', premiumNotifSchema);
 
+// ─── Gated Link (link bloqueado por Linkvertise) ───────────────
+// Cada link tem um número de passos configurável pelo admin; cada passo
+// aponta para um Linkvertise já criado na conta do admin (cujo destino
+// deve apontar de volta para /api/gate/:code/confirm/:stepIndex neste site).
+const gatedLinkSchema = new mongoose.Schema({
+  code:      { type: String, required: true, unique: true }, // usado no URL público /l/:code
+  label:     { type: String, default: '' },                  // nota interna do admin
+  targetUrl: { type: String, required: true },                // o link valioso, só revelado no fim
+  steps: [{
+    linkvertiseUrl: { type: String, required: true }
+  }],
+  clicks:    { type: Number, default: 0 }, // quantas vezes o link final foi revelado
+  createdAt: { type: Date, default: Date.now }
+});
+const GatedLink = mongoose.model('GatedLink', gatedLinkSchema);
+
+// Progresso de cada visitante (por sessão) num gated link
+const gatedProgressSchema = new mongoose.Schema({
+  code:          { type: String, required: true },
+  sessionId:     { type: String, required: true },
+  completedSteps:{ type: Number, default: 0 },
+  pendingStep:   { type: Number, default: null },
+  pendingAt:     { type: Date, default: null },
+  revealedAt:    { type: Date, default: null },
+  updatedAt:     { type: Date, default: Date.now }
+});
+gatedProgressSchema.index({ code: 1, sessionId: 1 }, { unique: true });
+const GatedProgress = mongoose.model('GatedProgress', gatedProgressSchema);
+
 // ─── Session middleware ────────────────────────────────────────
 // Gives every browser a unique session ID via cookie
 const SESSION_COOKIE = 'rbxl_sid';
@@ -1632,6 +1661,158 @@ app.delete('/api/admin/media/:id', adminAuth, async (req, res) => {
   res.json({ success: true });
 });
 
+// ─── Admin: Gated Links (links bloqueados por Linkvertise) ─────
+app.get('/api/admin/gated-links', adminAuth, async (req, res) => {
+  const items = await GatedLink.find().sort({ createdAt: -1 }).lean();
+  res.json(items);
+});
+
+app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
+  const { targetUrl, steps, label } = req.body || {};
+  if (!targetUrl || typeof targetUrl !== 'string' || !targetUrl.trim()) {
+    return res.status(400).json({ error: 'targetUrl em falta' });
+  }
+  if (!Array.isArray(steps) || steps.length === 0) {
+    return res.status(400).json({ error: 'É preciso pelo menos 1 passo de Linkvertise' });
+  }
+  const cleanSteps = steps
+    .map(s => (typeof s === 'string' ? s : s && s.linkvertiseUrl))
+    .filter(Boolean)
+    .map(url => ({ linkvertiseUrl: String(url).trim() }));
+  if (cleanSteps.length === 0) {
+    return res.status(400).json({ error: 'Passos de Linkvertise inválidos' });
+  }
+
+  let code;
+  for (let tries = 0; tries < 5; tries++) {
+    const candidate = require('crypto').randomBytes(4).toString('hex');
+    if (!(await GatedLink.exists({ code: candidate }))) { code = candidate; break; }
+  }
+  if (!code) return res.status(500).json({ error: 'Não foi possível gerar código único, tenta novamente' });
+
+  const doc = await GatedLink.create({
+    code,
+    label: (label || '').trim(),
+    targetUrl: targetUrl.trim(),
+    steps: cleanSteps
+  });
+  res.json(doc);
+});
+
+app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
+  const result = await GatedLink.deleteOne({ code: req.params.code });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
+  res.json({ success: true });
+});
+
+// ─── Gated Link — página pública e progressão anti-bypass ──────
+// Janela de tempo em que um "pending" (cliquei em avançar) ainda é válido
+// para ser confirmado quando o Linkvertise redireciona de volta.
+const GATE_PENDING_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 horas
+
+async function getOrCreateProgress(code, sessionId) {
+  let prog = await GatedProgress.findOne({ code, sessionId });
+  if (!prog) {
+    try {
+      prog = await GatedProgress.create({ code, sessionId });
+    } catch (e) {
+      // corrida rara: outro pedido criou entretanto
+      prog = await GatedProgress.findOne({ code, sessionId });
+    }
+  }
+  return prog;
+}
+
+app.get('/api/gate/:code/status', async (req, res) => {
+  const link = await GatedLink.findOne({ code: req.params.code }).lean();
+  if (!link) return res.status(404).json({ error: 'Link não encontrado' });
+  const sessionId = getSession(req, res);
+  const prog = await getOrCreateProgress(req.params.code, sessionId);
+  res.json({
+    label: link.label,
+    totalSteps: link.steps.length,
+    completedSteps: prog.completedSteps,
+    done: prog.completedSteps >= link.steps.length,
+    revealed: !!prog.revealedAt
+  });
+});
+
+// O utilizador navega (não fetch) para aqui para avançar para o próximo passo.
+// Só deixa avançar para o passo que realmente falta — não dá para saltar.
+app.get('/api/gate/:code/step/:n/go', async (req, res) => {
+  const link = await GatedLink.findOne({ code: req.params.code }).lean();
+  if (!link) return res.status(404).send('Link não encontrado.');
+  const n = parseInt(req.params.n, 10);
+  const sessionId = getSession(req, res);
+  const prog = await getOrCreateProgress(req.params.code, sessionId);
+
+  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > link.steps.length) {
+    return res.redirect('/l/' + req.params.code);
+  }
+
+  prog.pendingStep = n;
+  prog.pendingAt = new Date();
+  prog.updatedAt = new Date();
+  await prog.save();
+
+  const step = link.steps[n - 1];
+  res.redirect(step.linkvertiseUrl);
+});
+
+// Isto é o URL que deves configurar como destino do Linkvertise em cada passo.
+app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
+  const n = parseInt(req.params.n, 10);
+  const sessionId = getSession(req, res);
+  const prog = await GatedProgress.findOne({ code: req.params.code, sessionId });
+
+  const fail = (msg) => res.status(403).send(
+    `<!doctype html><meta charset="utf-8"><body style="background:#0d0d1a;color:#e8e8ff;font-family:sans-serif;padding:40px;text-align:center">
+      <h2>${msg}</h2>
+      <p><a href="/l/${req.params.code}" style="color:#7289da">Voltar e tentar novamente</a></p>
+    </body>`
+  );
+
+  if (!prog) return fail('Sessão não encontrada. Volta a abrir o link.');
+  if (prog.pendingStep !== n) return fail('Passo inválido ou fora de ordem.');
+  if (!prog.pendingAt || (Date.now() - prog.pendingAt.getTime()) > GATE_PENDING_WINDOW_MS) {
+    return fail('Este passo expirou. Volta a tentar.');
+  }
+  // Verificação de referrer: o Linkvertise deve ter sido a origem do redirect.
+  const referer = (req.get('referer') || '').toLowerCase();
+  if (referer && !referer.includes('linkvertise')) {
+    return fail('Não passaste pelo Linkvertise. Usa o botão da página.');
+  }
+
+  prog.completedSteps = Math.max(prog.completedSteps, n);
+  prog.pendingStep = null;
+  prog.pendingAt = null;
+  prog.updatedAt = new Date();
+  await prog.save();
+
+  res.redirect('/l/' + req.params.code);
+});
+
+app.get('/api/gate/:code/reveal', async (req, res) => {
+  const link = await GatedLink.findOne({ code: req.params.code });
+  if (!link) return res.status(404).json({ error: 'Link não encontrado' });
+  const sessionId = getSession(req, res);
+  const prog = await getOrCreateProgress(req.params.code, sessionId);
+  if (prog.completedSteps < link.steps.length) {
+    return res.status(403).json({ error: 'Ainda faltam passos' });
+  }
+  if (!prog.revealedAt) {
+    prog.revealedAt = new Date();
+    await prog.save();
+    link.clicks += 1;
+    await link.save();
+  }
+  res.json({ targetUrl: link.targetUrl });
+});
+
+app.get('/l/:code', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'gate.html'));
+});
+
 // ════════════════════════════════════════════════════════════════
 // ─── PARTNER MATCH ────────────────────────────────────────────
 // ════════════════════════════════════════════════════════════════
@@ -2328,6 +2509,12 @@ app.get('/api/partner/user/:id', async (req, res) => {
 
 app.get('/partner', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'partner.html'));
+});
+
+// Página de admin standalone para criar/gerir links bloqueados por Linkvertise.
+// Fica à parte do painel de admin principal (skins/tickets/media/etc) de propósito.
+app.get('/links', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'links.html'));
 });
 
 app.get('*', (req, res) => {

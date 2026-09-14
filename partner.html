@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>💑 Partner Match — RBXL</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💑</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+  <script src="https://pl30208482.profitableratecpmnetwork.com/20/d0/89/20d089590e6107b981abc0a7a834bbfa.js"></script>
+  <style>
+    :root {
+      --bg:      #0d0d1a; --surface: #13132a; --surface2: #1a1a35;
+      --border:  #2a2a4a; --border2: #3a3a60;
+      --text:    #e8e8ff; --muted: #8888aa; --hint: #555577;
+      --accent:  #7289da; --accent2: #9b59b6;
+      --like:    #43b581; --danger: #ed4245; --warn: #f0a500;
+      --radius:  12px;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; min-height: 100vh; overflow-x: hidden; }
+    img { max-width: 100%; }
+
+    /* ── Layout ── */
+    .app { max-width: 480px; margin: 0 auto; padding: 0 0 72px; min-height: 100vh; }
+    .header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 50; }
+    .header-title { font-family: Syne, sans-serif; font-weight: 800; font-size: 17px; }
+    .back-btn { color: var(--muted); text-decoration: none; font-size: 12px; }
+    .back-btn:hover { color: var(--text); }
+
+    /* ── Screens ── */
+    .screen { display: none; padding: 20px 16px; }
+    .screen.active { display: block; }
+
+    /* ── Forms ── */
+    .form-group { margin-bottom: 14px; }
+    .form-label { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px; display: block; }
+    .form-input { width: 100%; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 14px; padding: 10px 12px; outline: none; transition: border-color 0.2s; resize: vertical; min-width: 0; }
+    .form-input:focus { border-color: var(--accent); }
+    .form-select { width: 100%; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 14px; padding: 10px 12px; outline: none; }
+    .char-count { font-size: 11px; color: var(--hint); text-align: right; margin-top: 3px; }
+
+    /* ── Buttons ── */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: none; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; font-weight: 600; transition: opacity 0.15s, transform 0.1s; white-space: nowrap; }
+    .btn:active { transform: scale(0.97); }
+    .btn:hover { opacity: 0.85; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+    .btn-primary  { background: var(--accent); color: #fff; padding: 11px 20px; font-size: 14px; }
+    .btn-full     { width: 100%; }
+    .btn-ghost    { background: var(--surface2); color: var(--text); border: 1px solid var(--border); padding: 8px 14px; font-size: 13px; }
+    .btn-danger   { background: var(--danger); color: #fff; padding: 8px 14px; font-size: 13px; }
+    .btn-like     { background: var(--like); color: #fff; }
+    .btn-reject   { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); }
+    .btn-sm       { padding: 6px 12px; font-size: 12px; }
+    .btn-warn     { background: var(--warn); color: #000; }
+
+    /* ── Login ── */
+    .login-wrap { text-align: center; padding-top: 48px; }
+    .login-logo { font-size: 60px; margin-bottom: 14px; }
+    .login-title { font-family: Syne, sans-serif; font-weight: 800; font-size: 24px; margin-bottom: 8px; }
+    .login-sub { color: var(--muted); font-size: 14px; line-height: 1.6; margin-bottom: 28px; max-width: 300px; margin-left: auto; margin-right: auto; }
+    .discord-btn { display: inline-flex; align-items: center; gap: 10px; background: #5865f2; color: #fff; border: none; border-radius: 10px; padding: 14px 28px; font-size: 16px; font-weight: 700; cursor: pointer; text-decoration: none; transition: opacity 0.15s; }
+    .discord-btn svg { width: 22px; height: 22px; flex-shrink: 0; }
+    .login-features { display: flex; flex-direction: column; gap: 8px; margin: 24px auto 0; max-width: 280px; text-align: left; }
+    .login-feature { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+    .login-feature-icon { font-size: 18px; flex-shrink: 0; }
+    .login-privacy { color: var(--hint); font-size: 11px; margin-top: 20px; line-height: 1.5; }
+
+    /* ── Onboarding ── */
+    .onboard-title { font-family: Syne, sans-serif; font-weight: 700; font-size: 20px; margin-bottom: 4px; }
+    .onboard-sub { color: var(--muted); font-size: 13px; margin-bottom: 22px; line-height: 1.5; }
+    .onboard-step { font-size: 11px; color: var(--accent); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+    .error-msg { color: var(--danger); font-size: 13px; margin-top: 8px; }
+
+    /* ── Credits bar ── */
+    .credits-bar { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
+    .credits-bar-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .credits-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .credits-count { font-size: 13px; font-weight: 700; }
+    .credits-count.low { color: var(--warn); }
+    .credits-count.empty { color: var(--danger); }
+    .credits-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+    .credits-fill { height: 100%; background: var(--like); border-radius: 2px; transition: width 0.4s; }
+    .credits-fill.low { background: var(--warn); }
+    .credits-fill.empty { background: var(--danger); }
+    .credits-empty-msg { font-size: 12px; color: var(--danger); margin-top: 6px; }
+
+    /* ── Profile card (discover) ── */
+    .profile-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .profile-card-avatar { width: 100%; max-height: 280px; object-fit: cover; background: var(--surface2); display: block; }
+    .profile-card-avatar-placeholder { width: 100%; height: 200px; display: flex; align-items: center; justify-content: center; font-size: 72px; background: var(--surface2); }
+    .profile-card-body { padding: 16px; }
+    .profile-card-name { font-family: Syne, sans-serif; font-weight: 700; font-size: 20px; margin-bottom: 2px; cursor: pointer; }
+    .profile-card-name:hover { color: var(--accent); }
+    .profile-card-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .pill { display: inline-flex; align-items: center; gap: 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 20px; padding: 3px 10px; font-size: 12px; color: var(--muted); }
+    .profile-card-bio { font-size: 14px; line-height: 1.5; color: var(--text); margin-bottom: 14px; }
+    .profile-card-actions { display: flex; gap: 10px; }
+    .profile-card-actions .btn { flex: 1; padding: 13px; font-size: 15px; }
+    .discover-counter { font-size: 12px; color: var(--hint); text-align: right; margin-bottom: 8px; }
+
+    /* ── Empty states ── */
+    .empty-state { text-align: center; padding: 50px 20px; }
+    .empty-state-icon { font-size: 52px; margin-bottom: 12px; }
+    .empty-state-title { font-family: Syne, sans-serif; font-weight: 700; font-size: 17px; margin-bottom: 6px; }
+    .empty-state-sub { color: var(--muted); font-size: 13px; line-height: 1.6; margin-bottom: 20px; }
+
+    /* ── Inbox ── */
+    .inbox-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+    .inbox-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--surface2); flex-shrink: 0; cursor: pointer; }
+    .inbox-info { flex: 1; min-width: 0; }
+    .inbox-name { font-weight: 600; font-size: 14px; cursor: pointer; }
+    .inbox-name:hover { color: var(--accent); }
+    .inbox-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+    .inbox-bio { font-size: 12px; color: var(--muted); line-height: 1.4; margin-bottom: 8px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .inbox-actions { display: flex; gap: 6px; }
+    .inbox-time { font-size: 11px; color: var(--hint); margin-bottom: 4px; }
+
+    /* ── Public profile ── */
+    .pub-profile-avatar { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; background: var(--surface2); display: block; margin: 0 auto 12px; }
+    .pub-profile-name { font-family: Syne, sans-serif; font-weight: 700; font-size: 22px; text-align: center; margin-bottom: 4px; }
+    .pub-profile-tag { text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+    .pub-profile-pills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 16px; }
+    .pub-profile-bio { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.6; margin-bottom: 20px; color: var(--muted); }
+
+    /* ── Chats list ── */
+    .chat-list-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; align-items: center; gap: 10px; margin-bottom: 10px; cursor: pointer; transition: border-color 0.15s; }
+    .chat-list-item:hover { border-color: var(--border2); }
+    .chat-list-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--surface2); flex-shrink: 0; }
+    .chat-list-info { flex: 1; min-width: 0; }
+    .chat-list-name { font-weight: 600; font-size: 14px; }
+    .chat-list-last { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .chat-list-time { font-size: 11px; color: var(--hint); flex-shrink: 0; }
+
+    /* ── Chat view ── */
+    .chat-header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 14px; display: flex; align-items: center; gap: 10px; position: sticky; top: 57px; z-index: 40; }
+    .chat-header-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: var(--surface2); cursor: pointer; flex-shrink: 0; }
+    .chat-header-info { flex: 1; min-width: 0; }
+    .chat-header-name { font-weight: 600; font-size: 14px; cursor: pointer; }
+    .chat-header-name:hover { color: var(--accent); }
+    .chat-header-sub { font-size: 11px; color: var(--muted); }
+    .chat-messages { padding: 14px; display: flex; flex-direction: column; gap: 6px; padding-bottom: 76px; }
+    .msg-wrap { display: flex; flex-direction: column; }
+    .msg-wrap.own { align-items: flex-end; }
+    .msg-wrap.other { align-items: flex-start; }
+    .msg { max-width: 78%; padding: 8px 12px; border-radius: 14px; font-size: 14px; line-height: 1.45; word-break: break-word; }
+    .msg.own { background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+    .msg.other { background: var(--surface2); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .msg-time { font-size: 10px; color: var(--hint); margin-top: 2px; padding: 0 2px; }
+    .chat-date-sep { text-align: center; font-size: 11px; color: var(--hint); margin: 10px 0 4px; }
+    .chat-input-bar { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 480px; background: var(--surface); border-top: 1px solid var(--border); padding: 8px 12px; display: flex; gap: 8px; z-index: 50; }
+    .chat-input { flex: 1; min-width: 0; background: var(--surface2); border: 1px solid var(--border); border-radius: 20px; color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 14px; padding: 9px 16px; outline: none; }
+    .chat-input:focus { border-color: var(--accent); }
+    .chat-send-btn { background: var(--accent); color: #fff; border: none; border-radius: 50%; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 16px; flex-shrink: 0; transition: opacity 0.15s; }
+    .chat-empty { text-align: center; padding: 40px 20px; color: var(--hint); font-size: 13px; }
+
+    /* ── Avatar source picker ── */
+    .avatar-choice-opt { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--surface); border: 2px solid var(--border); border-radius: 10px; padding: 10px; cursor: pointer; transition: border-color 0.15s; }
+    .avatar-choice-opt.active { border-color: var(--accent); }
+    .avatar-choice-opt.disabled { opacity: 0.4; cursor: not-allowed; }
+    .avatar-choice-opt img, .avatar-choice-opt .avatar-choice-ph { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--surface2); display: flex; align-items: center; justify-content: center; font-size: 20px; }
+    .avatar-choice-label { font-size: 12px; font-weight: 600; }
+    .avatar-choice-hint { font-size: 10px; color: var(--hint); }
+
+    /* ── My profile ── */
+    .my-avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; background: var(--surface2); display: block; margin: 0 auto 10px; }
+    .my-name { text-align: center; font-family: Syne, sans-serif; font-weight: 700; font-size: 19px; margin-bottom: 2px; }
+    .my-tag { text-align: center; color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+    .credits-summary { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 20px; }
+    .credits-summary-row { display: flex; align-items: center; justify-content: space-between; }
+    .credits-summary-label { font-size: 13px; color: var(--muted); }
+    .credits-summary-value { font-size: 15px; font-weight: 700; }
+    .credits-summary-hint { font-size: 11px; color: var(--hint); margin-top: 4px; }
+
+    /* ── Bottom nav ── */
+    .bottom-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 480px; background: var(--surface); border-top: 1px solid var(--border); display: flex; z-index: 50; }
+    .nav-btn { flex: 1; background: none; border: none; color: var(--muted); padding: 10px 4px 8px; cursor: pointer; font-size: 10px; font-family: 'DM Sans', sans-serif; font-weight: 500; display: flex; flex-direction: column; align-items: center; gap: 2px; transition: color 0.15s; position: relative; }
+    .nav-btn .nav-icon { font-size: 19px; }
+    .nav-btn.active, .nav-btn:hover { color: var(--accent); }
+    .nav-badge { background: var(--danger); color: #fff; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 10px; position: absolute; top: 5px; right: calc(50% - 18px); }
+
+    /* ── Divider / misc ── */
+    .divider { height: 1px; background: var(--border); margin: 18px 0; }
+    .section-title { font-family: Syne, sans-serif; font-weight: 700; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px; }
+    .loading-center { text-align: center; padding: 40px; color: var(--muted); font-size: 13px; }
+    .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Ads: top / bottom / sidebars ── */
+    .ad-top {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      height: 102px;
+    }
+    @media (max-width: 740px) {
+      .ad-top { display: none; }
+    }
+    .ad-bottom {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow-x: auto;
+      padding: 8px 0;
+    }
+    .page-layout {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      max-width: 1600px;
+      margin: 0 auto;
+    }
+    .sidebar-ad {
+      width: 160px;
+      flex-shrink: 0;
+      position: sticky;
+      top: 70px;
+    }
+    @media (max-width: 1300px) {
+      .sidebar-ad { display: none; }
+    }
+
+    /* ── Toast ── */
+    #toast { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%) translateY(12px); background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 9px 18px; font-size: 13px; font-weight: 500; z-index: 999; opacity: 0; transition: all 0.22s; pointer-events: none; max-width: 90vw; text-align: center; }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #toast.toast-ok { background: #1e4d2b; border-color: var(--like); color: #fff; }
+    #toast.toast-err { background: #4d1e1e; border-color: var(--danger); color: #fff; }
+  </style>
+</head>
+<body>
+
+<!-- Ad Top: 728x90 desktop only -->
+<div class="ad-top">
+  <script>
+    atOptions = {
+      'key' : '2e9a92debdade6b7df90305dfbf2f68c',
+      'format' : 'iframe',
+      'height' : 90,
+      'width' : 728,
+      'params' : {}
+    };
+  </script>
+  <script src="https://www.highperformanceformat.com/2e9a92debdade6b7df90305dfbf2f68c/invoke.js"></script>
+</div>
+
+<!-- 468x60 lands here on mobile (top, no scroll needed) — filled in by script below -->
+<div class="ad-bottom" id="ad-468-mobile-slot" style="display:none"></div>
+
+<div class="page-layout">
+  <div class="sidebar-ad">
+    <script>
+      atOptions = {
+        'key' : 'd933e6c9ace90d937b17936efe599539',
+        'format' : 'iframe',
+        'height' : 300,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script src="https://www.highperformanceformat.com/d933e6c9ace90d937b17936efe599539/invoke.js"></script>
+  </div>
+
+<div class="app">
+
+  <div class="header">
+    <span class="header-title">💑 Partner Match</span>
+    <a href="/" class="back-btn">← Gallery</a>
+  </div>
+
+  <!-- LOGIN -->
+  <div class="screen active" id="screen-login">
+    <div class="login-wrap">
+      <div class="login-logo">💑</div>
+      <div class="login-title">Partner Match</div>
+      <div class="login-sub">Find your Roblox partner. Connect with real people from the community.</div>
+      <a class="discord-btn" id="discord-login-btn" href="/api/partner/auth/discord">
+        <svg viewBox="0 0 71 55" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M60.105 4.898A58.55 58.55 0 0045.719.608a.22.22 0 00-.233.11 40.784 40.784 0 00-1.8 3.697c-5.456-.817-10.882-.817-16.235 0-.485-1.164-1.201-2.587-1.815-3.697a.228.228 0 00-.233-.11 58.394 58.394 0 00-14.385 4.29.207.207 0 00-.095.082C1.578 18.73-.944 32.144.293 45.39a.244.244 0 00.093.167c6.073 4.46 11.955 7.167 17.729 8.962a.23.23 0 00.249-.082 42.08 42.08 0 003.627-5.9.225.225 0 00-.123-.312 38.772 38.772 0 01-5.539-2.64.228.228 0 01-.022-.378c.372-.279.744-.569 1.1-.862a.22.22 0 01.23-.031c11.619 5.304 24.198 5.304 35.68 0a.219.219 0 01.233.028c.356.293.728.586 1.103.865a.228.228 0 01-.02.378 36.384 36.384 0 01-5.54 2.637.227.227 0 00-.121.315 47.249 47.249 0 003.624 5.897.225.225 0 00.249.084c5.801-1.794 11.684-4.502 17.757-8.961a.228.228 0 00.092-.164c1.48-15.315-2.48-28.618-10.497-40.412a.18.18 0 00-.093-.084zm-36.38 32.427c-3.497 0-6.38-3.211-6.38-7.156 0-3.944 2.827-7.156 6.38-7.156 3.583 0 6.438 3.24 6.382 7.156 0 3.945-2.827 7.156-6.381 7.156zm23.593 0c-3.498 0-6.38-3.211-6.38-7.156 0-3.944 2.826-7.156 6.38-7.156 3.582 0 6.437 3.24 6.38 7.156 0 3.945-2.826 7.156-6.38 7.156z" fill="#fff"/></svg>
+        Login with Discord
+      </a>
+      <div class="login-features">
+        <div class="login-feature"><span class="login-feature-icon">🔍</span> Discover people one at a time</div>
+        <div class="login-feature"><span class="login-feature-icon">💌</span> 4 free requests per day</div>
+        <div class="login-feature"><span class="login-feature-icon">🎟️</span> Earn +10 credits per invite</div>
+        <div class="login-feature"><span class="login-feature-icon">💬</span> Private chat with your matches</div>
+      </div>
+      <div class="login-privacy">We only access your Discord username and avatar.<br>No servers, no messages, no friends list.</div>
+    </div>
+  </div>
+
+  <!-- ONBOARDING -->
+  <div class="screen" id="screen-onboard">
+    <div class="onboard-step">Step 1 of 1 — Profile setup</div>
+    <div class="onboard-title">Almost there! 🚀</div>
+    <div class="onboard-sub">Fill in a few details so people know who you are before you start matching.</div>
+    <div class="form-group">
+      <label class="form-label">Display Name <span style="color:var(--danger)">*</span></label>
+      <input class="form-input" id="ob-name" placeholder="What should people call you?" maxlength="30" oninput="countChars('ob-name','ob-name-count',30)">
+      <div class="char-count"><span id="ob-name-count">0</span>/30</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Roblox Username</label>
+      <input class="form-input" id="ob-roblox" placeholder="Your Roblox username" maxlength="20">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Age <span style="color:var(--danger)">*</span> <span style="color:var(--hint);font-weight:400">(minimum 18)</span></label>
+      <input class="form-input" id="ob-age" type="number" placeholder="e.g. 20" min="18" max="99">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Gender <span style="color:var(--danger)">*</span></label>
+      <select class="form-select" id="ob-gender">
+        <option value="">Select...</option>
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Non-binary">Non-binary</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Do you play on Mobile or PC (Studio)? <span style="color:var(--danger)">*</span></label>
+      <select class="form-select" id="ob-platform">
+        <option value="">Select...</option>
+        <option value="mobile">📱 Mobile</option>
+        <option value="pc">💻 PC (Studio)</option>
+        <option value="both">🔀 Both</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Bio <span style="color:var(--hint);font-weight:400">(optional, 200 chars)</span></label>
+      <textarea class="form-input" id="ob-bio" rows="3" placeholder="Tell people a bit about yourself..." maxlength="200" oninput="countChars('ob-bio','ob-bio-count',200)"></textarea>
+      <div class="char-count"><span id="ob-bio-count">0</span>/200</div>
+    </div>
+    <button class="btn btn-primary btn-full" onclick="saveProfile(true)">Get Started 🚀</button>
+    <div id="ob-error" class="error-msg"></div>
+  </div>
+
+  <!-- DISCOVER -->
+  <div class="screen" id="screen-discover">
+    <div id="credits-bar-discover" class="credits-bar" style="display:none"></div>
+    <div class="section-title" style="display:flex;align-items:center;justify-content:space-between">
+      <span>Discover People</span>
+      <button class="btn btn-ghost btn-sm" onclick="toggleDiscoverFilters()">🎚️ Filters</button>
+    </div>
+    <div id="discover-filters-panel" style="display:none;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px"></div>
+    <div id="discover-list"><div class="loading-center"><span class="spinner"></span></div></div>
+  </div>
+
+  <!-- INBOX -->
+  <div class="screen" id="screen-inbox">
+    <div class="section-title">Partner Requests</div>
+    <div id="inbox-list"><div class="loading-center"><span class="spinner"></span></div></div>
+  </div>
+
+  <!-- CHATS -->
+  <div class="screen" id="screen-chats">
+    <div class="section-title">Your Matches</div>
+    <div id="chats-list"><div class="loading-center"><span class="spinner"></span></div></div>
+  </div>
+
+  <!-- CHAT VIEW -->
+  <div class="screen" id="screen-chat" style="padding:0">
+    <div class="chat-header">
+      <img class="chat-header-avatar" id="chat-partner-avatar" src="" onerror="this.style.display='none'" onclick="viewPublicProfile(currentPartnerId)">
+      <div class="chat-header-info">
+        <div class="chat-header-name" id="chat-partner-name" onclick="viewPublicProfile(currentPartnerId)"></div>
+        <div class="chat-header-sub">Your match 💑</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="navTo('chats')">← Back</button>
+    </div>
+    <div class="chat-messages" id="chat-messages">
+      <div class="loading-center"><span class="spinner"></span></div>
+    </div>
+    <div class="chat-input-bar">
+      <input class="chat-input" id="chat-input" placeholder="Type a message..." maxlength="1000" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage();}">
+      <button class="chat-send-btn" onclick="sendMessage()">➤</button>
+    </div>
+  </div>
+
+  <!-- PUBLIC PROFILE VIEW -->
+  <div class="screen" id="screen-public-profile">
+    <button class="btn btn-ghost btn-sm" id="pub-back-btn" onclick="navTo('discover')" style="margin-bottom:16px">← Back</button>
+    <div id="pub-profile-content"><div class="loading-center"><span class="spinner"></span></div></div>
+  </div>
+
+  <!-- MY PROFILE -->
+  <div class="screen" id="screen-profile">
+    <img class="my-avatar" id="my-avatar" src="" onerror="this.style.display='none'">
+    <div class="my-name" id="my-name"></div>
+    <div class="my-tag" id="my-tag"></div>
+    <div class="credits-summary" id="credits-summary"></div>
+
+    <div class="section-title">Invite Friends</div>
+    <div class="credits-summary" style="margin-bottom:20px">
+      <div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:10px">Share your invite link with a friend. When they open it (or enter your code), you get unlocked, besides that per each friend you invite you earn 10 request credits.</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input class="form-input" id="my-invite-link" readonly style="font-size:12px" onclick="this.select()">
+        <button class="btn btn-primary btn-sm" onclick="copyPartnerInviteLink()" style="flex-shrink:0">📋 Copy</button>
+      </div>
+      <div class="credits-summary-hint" id="invited-count-hint" style="margin-top:8px"></div>
+    </div>
+
+    <div class="divider"></div>
+    <div class="section-title">Profile Picture</div>
+    <div class="form-group" id="avatar-choice-wrap" style="display:flex;gap:10px;margin-bottom:18px"></div>
+
+    <div class="section-title">Edit Profile</div>
+    <div class="form-group">
+      <label class="form-label">Display Name</label>
+      <input class="form-input" id="edit-name" maxlength="30" oninput="countChars('edit-name','edit-name-count',30)">
+      <div class="char-count"><span id="edit-name-count">0</span>/30</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Roblox Username</label>
+      <input class="form-input" id="edit-roblox" maxlength="20">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Age <span style="color:var(--danger)">*</span></label>
+      <input class="form-input" id="edit-age" type="number" min="18" max="99">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Gender <span style="color:var(--danger)">*</span></label>
+      <select class="form-select" id="edit-gender">
+        <option value="">Select...</option>
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Non-binary">Non-binary</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Do you play on Mobile or PC (Studio)? <span style="color:var(--danger)">*</span></label>
+      <select class="form-select" id="edit-platform">
+        <option value="">Select...</option>
+        <option value="mobile">📱 Mobile</option>
+        <option value="pc">💻 PC (Studio)</option>
+        <option value="both">🔀 Both</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Bio</label>
+      <textarea class="form-input" id="edit-bio" rows="3" maxlength="200" oninput="countChars('edit-bio','edit-bio-count',200)"></textarea>
+      <div class="char-count"><span id="edit-bio-count">0</span>/200</div>
+    </div>
+    <button class="btn btn-primary btn-full" onclick="saveProfile(false)" style="margin-bottom:10px">Save Changes</button>
+    <button class="btn btn-ghost btn-full" onclick="logout()">Log out</button>
+  </div>
+
+</div><!-- /app -->
+
+  <div class="sidebar-ad">
+    <script>
+      atOptions = {
+        'key' : '178735b5a27932404f0e96b22cd9f707',
+        'format' : 'iframe',
+        'height' : 600,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script src="https://www.highrevenueformat.com/178735b5a27932404f0e96b22cd9f707/invoke.js"></script>
+  </div>
+</div><!-- /page-layout -->
+
+<!-- 468x60 lands here on desktop (bottom) — filled in by script below -->
+<div class="ad-bottom" id="ad-468-desktop-slot"></div>
+
+<script>
+(function() {
+  var isMobile = window.matchMedia('(max-width: 740px)').matches;
+  var slotId = isMobile ? 'ad-468-mobile-slot' : 'ad-468-desktop-slot';
+  var otherId = isMobile ? 'ad-468-desktop-slot' : 'ad-468-mobile-slot';
+  var other = document.getElementById(otherId);
+  if (other) other.remove();
+  var slot = document.getElementById(slotId);
+  if (!slot) return;
+  slot.style.display = 'flex';
+  var opts = document.createElement('script');
+  opts.textContent = "atOptions = {'key':'4487882329d420acf045e17e8ffcecd9','format':'iframe','height':60,'width':468,'params':{}};";
+  slot.appendChild(opts);
+  var loader = document.createElement('script');
+  loader.src = 'https://www.highperformanceformat.com/4487882329d420acf045e17e8ffcecd9/invoke.js';
+  slot.appendChild(loader);
+})();
+</script>
+
+<!-- Bottom nav -->
+<nav class="bottom-nav" id="bottom-nav" style="display:none">
+  <button class="nav-btn active" onclick="navTo('discover')" id="nav-discover">
+    <span class="nav-icon">🔍</span>Discover
+  </button>
+  <button class="nav-btn" onclick="navTo('inbox')" id="nav-inbox" style="position:relative">
+    <span class="nav-icon">📬</span>Inbox
+    <span class="nav-badge" id="inbox-badge" style="display:none"></span>
+  </button>
+  <button class="nav-btn" onclick="navTo('chats')" id="nav-chats" style="position:relative">
+    <span class="nav-icon">💬</span>Chats
+    <span class="nav-badge" id="chats-badge" style="display:none"></span>
+  </button>
+  <button class="nav-btn" onclick="navTo('profile')" id="nav-profile">
+    <span class="nav-icon">👤</span>Profile
+  </button>
+</nav>
+
+<!-- Ad Native -->
+<div style="background:var(--surface);border-top:1px solid var(--border);padding:12px 16px;max-width:480px;margin:0 auto;overflow:hidden">
+  <script async="async" data-cfasync="false" src="https://pl30208483.effectivecpmnetwork.com/17763eb605bc0c3c9e5ff56809bc39b6/invoke.js"></script>
+  <div id="container-17763eb605bc0c3c9e5ff56809bc39b6"></div>
+</div>
+
+
+<div id="toast"></div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────
+let TOKEN = localStorage.getItem('partner_token') || '';
+let ME = null;
+let currentChatId = null;
+let currentPartnerId = null;
+let chatPollTimer = null;
+let discoverPool = [];
+let discoverIdx = 0;
+let pubProfileFrom = 'discover'; // which screen to go back to
+
+// ── Utilities ──────────────────────────────────────────────────
+function h(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function timeAgo(iso) {
+  if (!iso) return '';
+  const d = Math.floor((Date.now() - new Date(iso)) / 1000);
+  if (d < 60)   return 'just now';
+  if (d < 3600) return Math.floor(d/60) + 'm ago';
+  if (d < 86400) return Math.floor(d/3600) + 'h ago';
+  return Math.floor(d/86400) + 'd ago';
+}
+function fmtTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+function fmtDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  const yest = new Date(today); yest.setDate(yest.getDate()-1);
+  if (d.toDateString() === yest.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+function countChars(inputId, countId, max) {
+  const v = document.getElementById(inputId).value.length;
+  const el = document.getElementById(countId);
+  if (el) { el.textContent = v; el.style.color = v > max*0.85 ? 'var(--warn)' : ''; }
+}
+function avatarEl(url, cls) {
+  if (url) return `<img class="${cls}" src="${h(url)}" onerror="this.style.display='none'">`;
+  return `<div class="${cls}" style="display:flex;align-items:center;justify-content:center;font-size:22px;background:var(--surface2)">👤</div>`;
+}
+function pillsHtml(p) {
+  const parts = [];
+  if (p.age)            parts.push(`<span class="pill">🎂 ${p.age}</span>`);
+  if (p.gender)         parts.push(`<span class="pill">⚧ ${h(p.gender)}</span>`);
+  if (p.platform)       parts.push(`<span class="pill">${p.platform==='mobile'?'📱 Mobile':p.platform==='pc'?'💻 PC':'🔀 Mobile & PC'}</span>`);
+  if (p.robloxUsername) parts.push(`<span class="pill">🎮 ${h(p.robloxUsername)}</span>`);
+  return parts.join('');
+}
+
+function showToast(msg, type) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = type === 'ok' ? 'toast-ok' : type === 'err' ? 'toast-err' : '';
+  t.classList.add('show');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  if (TOKEN) opts.headers['x-partner-token'] = TOKEN;
+  try {
+    const r = await fetch(path, opts);
+    return r.json();
+  } catch(e) { return { error: 'Network error. Check your connection.' }; }
+}
+
+// ── Screens ────────────────────────────────────────────────────
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  const sc = document.getElementById('screen-' + name);
+  if (sc) sc.classList.add('active');
+  if (name !== 'chat') { clearInterval(chatPollTimer); chatPollTimer = null; }
+  const nav = document.getElementById('bottom-nav');
+  if (name === 'chat') {
+    if (nav.dataset.prevDisplay === undefined) nav.dataset.prevDisplay = nav.style.display;
+    nav.style.display = 'none';
+  } else if (nav.dataset.prevDisplay !== undefined) {
+    nav.style.display = nav.dataset.prevDisplay;
+    delete nav.dataset.prevDisplay;
+  }
+}
+
+function navTo(name) {
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  const nb = document.getElementById('nav-' + name);
+  if (nb) nb.classList.add('active');
+  showScreen(name);
+  if (name === 'discover') loadDiscover();
+  if (name === 'inbox')    loadInbox();
+  if (name === 'chats')    loadChats();
+  if (name === 'profile')  loadProfile();
+}
+
+// ── Auth ───────────────────────────────────────────────────────
+async function init() {
+  const params = new URLSearchParams(location.search);
+  const token = params.get('token');
+  const isNew = params.get('new');
+  const authErr = params.get('auth');
+  const ref = params.get('ref');
+  if (ref) { localStorage.setItem('partner_ref', ref.trim().toUpperCase().slice(0, 12)); }
+  const storedRef = localStorage.getItem('partner_ref') || '';
+  const loginBtn = document.getElementById('discord-login-btn');
+  if (loginBtn && storedRef) loginBtn.href = '/api/partner/auth/discord?ref=' + encodeURIComponent(storedRef);
+  if (token) {
+    TOKEN = token;
+    localStorage.setItem('partner_token', TOKEN);
+    localStorage.removeItem('partner_ref');
+    history.replaceState({}, '', '/partner');
+  }
+  if (authErr === 'error') {
+    showToast('❌ Login failed. Please try again.', 'err');
+    history.replaceState({}, '', '/partner');
+    showScreen('login'); return;
+  }
+  // No token in localStorage — try to restore from the server-side cookie
+  if (!TOKEN) {
+    const session = await fetch('/api/partner/session').then(r => r.json()).catch(() => ({}));
+    if (session.token) {
+      TOKEN = session.token;
+      localStorage.setItem('partner_token', TOKEN);
+    } else {
+      showScreen('login'); return;
+    }
+  }
+
+  const data = await api('/api/partner/me');
+  if (data.error) {
+    TOKEN = ''; localStorage.removeItem('partner_token');
+    showScreen('login'); return;
+  }
+  ME = data;
+  const profileIncomplete = !ME.displayName || !ME.age || !ME.gender || !ME.platform;
+  if (profileIncomplete) {
+    document.getElementById('bottom-nav').style.display = 'none';
+    prefillOnboardIfPartial();
+    showScreen('onboard');
+    return;
+  }
+  enterApp(isNew === '1');
+}
+
+function prefillOnboardIfPartial() {
+  if (!ME) return;
+  const g = id => document.getElementById(id);
+  if (ME.displayName) g('ob-name').value = ME.displayName;
+  if (ME.robloxUsername) g('ob-roblox').value = ME.robloxUsername;
+  if (ME.age) g('ob-age').value = ME.age;
+  if (ME.gender) g('ob-gender').value = ME.gender;
+  if (ME.platform) g('ob-platform').value = ME.platform;
+  if (ME.bio) g('ob-bio').value = ME.bio;
+  countChars('ob-name','ob-name-count',30);
+  countChars('ob-bio','ob-bio-count',200);
+}
+
+function logout() {
+  if (!confirm('Log out of Partner Match?')) return;
+  TOKEN = ''; ME = null;
+  localStorage.removeItem('partner_token');
+  location.reload();
+}
+
+// ── Onboarding / Profile ───────────────────────────────────────
+async function saveProfile(isOnboard) {
+  const g  = id => document.getElementById(id);
+  const pf = isOnboard ? 'ob-' : 'edit-';
+  const name     = g(pf + 'name').value.trim();
+  const roblox   = g(pf + 'roblox').value.trim();
+  const ageRaw   = g(pf + 'age').value.trim();
+  const age      = parseInt(ageRaw) || null;
+  const gender   = g(pf + 'gender').value;
+  const platform = g(pf + 'platform').value;
+  const bio      = g(pf + 'bio').value.trim();
+
+  const setErr = msg => { if (isOnboard) g('ob-error').textContent = msg; else showToast(msg, 'err'); };
+
+  if (!name) { setErr('❌ Display name is required.'); return; }
+  if (!ageRaw || !age || age < 18) { setErr('❌ Age is required (minimum 18).'); return; }
+  if (!gender) { setErr('❌ Please select a gender.'); return; }
+  if (!platform) { setErr('❌ Please select Mobile, PC, or Both.'); return; }
+
+  const btn = isOnboard ? document.querySelector('#screen-onboard .btn-primary') : document.querySelector('#screen-profile .btn-primary');
+  const origText = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+
+  const data = await api('/api/partner/me', {
+    method: 'PATCH',
+    body: JSON.stringify({ displayName: name, robloxUsername: roblox, age, gender, platform, bio })
+  });
+  btn.disabled = false; btn.textContent = origText;
+
+  if (data.error) {
+    setErr('❌ ' + data.error);
+    return;
+  }
+  ME = { ...ME, ...data };
+  if (isOnboard) enterApp(true);
+  else { showToast('✅ Profile saved!', 'ok'); loadProfile(); }
+}
+
+function enterApp(showWelcome) {
+  document.getElementById('bottom-nav').style.display = 'flex';
+  if (showWelcome) showToast('Welcome to Partner Match! 🎉', 'ok');
+  navTo('discover');
+  pollInbox();
+  pollChatsBadge();
+}
+
+// ── Credits bar ────────────────────────────────────────────────
+function renderCreditsBar(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el || !ME) return;
+
+  if (ME.isPremium) {
+    el.style.display = '';
+    el.innerHTML = `
+      <div class="credits-bar-top">
+        <span class="credits-label">🎟️ Daily Requests</span>
+        <span class="credits-count">⭐ Unlimited</span>
+      </div>
+      <div class="credits-track"><div class="credits-fill" style="width:100%"></div></div>`;
+    return;
+  }
+
+  const total = ME.requestCredits || 0;
+  const used  = ME.requestsToday || 0;
+  const left  = Math.max(0, total - used);
+  const pct   = total > 0 ? (left / total) * 100 : 0;
+  const cls   = left === 0 ? 'empty' : left <= 2 ? 'low' : '';
+  const midnight = new Date(); midnight.setHours(24,0,0,0);
+  const minsLeft = Math.round((midnight - Date.now()) / 60000);
+  const resetIn = minsLeft > 60 ? Math.ceil(minsLeft/60) + 'h' : minsLeft + 'min';
+
+  el.style.display = '';
+  el.innerHTML = `
+    <div class="credits-bar-top">
+      <span class="credits-label">🎟️ Daily Requests</span>
+      <span class="credits-count ${cls}">${left} / ${total} left</span>
+    </div>
+    <div class="credits-track"><div class="credits-fill ${cls}" style="width:${pct}%"></div></div>
+    ${left === 0 ? `<div class="credits-empty-msg">No credits left today. Resets in ${resetIn}. Invite friends to earn more!</div>` : ''}`;
+}
+
+// ── Discover ───────────────────────────────────────────────────
+async function loadDiscover() {
+  document.getElementById('discover-list').innerHTML = '<div class="loading-center"><span class="spinner"></span></div>';
+  const data = await api('/api/partner/discover');
+  const me2 = await api('/api/partner/me');
+  if (!me2.error) ME = me2;
+  renderCreditsBar('credits-bar-discover');
+  discoverPool = Array.isArray(data) ? data : [];
+  discoverIdx = 0;
+  renderDiscover();
+}
+
+// ── Discovery filters (Premium) ──────────────────────────────────
+let filtersOpen = false;
+
+function toggleDiscoverFilters() {
+  filtersOpen = !filtersOpen;
+  const panel = document.getElementById('discover-filters-panel');
+  panel.style.display = filtersOpen ? '' : 'none';
+  if (filtersOpen) renderDiscoverFilters();
+}
+
+function renderDiscoverFilters() {
+  const panel = document.getElementById('discover-filters-panel');
+
+  if (!ME.isPremium) {
+    panel.innerHTML = `
+      <div style="text-align:center;padding:6px 0">
+        <div style="font-size:28px;margin-bottom:6px">🔒</div>
+        <div style="font-weight:700;margin-bottom:4px">Filters are a Premium perk</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Upgrade to filter people you discover by gender, age range and platform — on the site or with <code>/partner-filters</code> in Discord.</div>
+      </div>`;
+    return;
+  }
+
+  const f = ME.filters || { gender: '', minAge: null, maxAge: null, platform: '' };
+  panel.innerHTML = `
+    <div class="form-group">
+      <label class="form-label">Gender</label>
+      <select class="form-select" id="filter-gender">
+        <option value="">Any</option>
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Non-binary">Non-binary</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:10px">
+      <div class="form-group" style="flex:1">
+        <label class="form-label">Min Age</label>
+        <input class="form-input" id="filter-min-age" type="number" min="18" max="99" placeholder="18">
+      </div>
+      <div class="form-group" style="flex:1">
+        <label class="form-label">Max Age</label>
+        <input class="form-input" id="filter-max-age" type="number" min="18" max="99" placeholder="99">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Platform</label>
+      <select class="form-select" id="filter-platform">
+        <option value="">Any</option>
+        <option value="mobile">📱 Mobile</option>
+        <option value="pc">💻 PC (Studio)</option>
+        <option value="both">🔀 Both</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-primary btn-full" onclick="saveDiscoverFilters()">✅ Apply</button>
+      <button class="btn btn-ghost" onclick="clearDiscoverFilters()">✕ Clear</button>
+    </div>
+    <div id="filters-error" class="error-msg"></div>`;
+
+  document.getElementById('filter-gender').value = f.gender || '';
+  document.getElementById('filter-platform').value = f.platform || '';
+  if (f.minAge != null) document.getElementById('filter-min-age').value = f.minAge;
+  if (f.maxAge != null) document.getElementById('filter-max-age').value = f.maxAge;
+}
+
+async function saveDiscoverFilters() {
+  const gender   = document.getElementById('filter-gender').value;
+  const platform = document.getElementById('filter-platform').value;
+  const minAgeV  = document.getElementById('filter-min-age').value;
+  const maxAgeV  = document.getElementById('filter-max-age').value;
+
+  const data = await api('/api/partner/filters', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      gender, platform,
+      minAge: minAgeV === '' ? null : parseInt(minAgeV),
+      maxAge: maxAgeV === '' ? null : parseInt(maxAgeV),
+    })
+  });
+  const errEl = document.getElementById('filters-error');
+  if (data.error) { if (errEl) errEl.textContent = '❌ ' + data.error; return; }
+  if (errEl) errEl.textContent = '';
+  ME.filters = data.filters;
+  showToast('✅ Filters applied!', 'ok');
+  toggleDiscoverFilters();
+  loadDiscover();
+}
+
+async function clearDiscoverFilters() {
+  const data = await api('/api/partner/filters', {
+    method: 'PATCH',
+    body: JSON.stringify({ gender: '', platform: '', minAge: null, maxAge: null })
+  });
+  if (data.error) { showToast('❌ ' + data.error, 'err'); return; }
+  ME.filters = data.filters;
+  showToast('🗑️ Filters cleared.', '');
+  toggleDiscoverFilters();
+  loadDiscover();
+}
+
+function renderDiscover() {
+  const el = document.getElementById('discover-list');
+  if (!discoverPool.length || discoverIdx >= discoverPool.length) {
+    el.innerHTML = `<div class="empty-state">
+      <div class="empty-state-icon">🎉</div>
+      <div class="empty-state-title">You've seen everyone!</div>
+      <div class="empty-state-sub">New people join all the time. Check back later or invite friends to grow the community.</div>
+      <button class="btn btn-primary" onclick="loadDiscover()">🔄 Refresh</button>
+    </div>`;
+    return;
+  }
+  const p = discoverPool[discoverIdx];
+  const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
+  const noCredits = !ME.isPremium && left === 0;
+  el.innerHTML = `
+    <div class="discover-counter">${discoverIdx + 1} of ${discoverPool.length} people</div>
+    <div class="profile-card">
+      ${p.avatar ? `<img class="profile-card-avatar" src="${h(p.avatar)}" onerror="this.parentElement.querySelector('.profile-card-avatar-placeholder') && (this.style.display='none')">` : `<div class="profile-card-avatar-placeholder">👤</div>`}
+      <div class="profile-card-body">
+        <div class="profile-card-name" onclick="viewPublicProfile('${h(p.id)}','discover')">${h(p.displayName)}</div>
+        <div class="profile-card-pills">${pillsHtml(p)}</div>
+        ${p.bio ? `<div class="profile-card-bio">${h(p.bio)}</div>` : `<div class="profile-card-bio" style="color:var(--hint)">No bio yet.</div>`}
+        <div class="profile-card-actions">
+          <button class="btn btn-reject" onclick="skipDiscover()">✕ Skip</button>
+          <button class="btn btn-like" onclick="sendRequest('${h(p.id)}')" ${noCredits ? 'disabled title="No credits left today"' : ''}>
+            ${noCredits ? '🚫 No credits' : '💌 Send Request'}
+          </button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function skipDiscover() { discoverIdx++; renderDiscover(); }
+
+async function sendRequest(toId) {
+  const btn = document.querySelector('.profile-card-actions .btn-like');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
+  const data = await api('/api/partner/request', { method: 'POST', body: JSON.stringify({ toId }) });
+  if (data.error) {
+    showToast('❌ ' + data.error, 'err');
+    if (btn) { btn.disabled = false; btn.innerHTML = '💌 Send Request'; }
+    return;
+  }
+  if (!ME.isPremium) ME.requestsToday = (ME.requestsToday || 0) + 1;
+  renderCreditsBar('credits-bar-discover');
+  const left = data.creditsLeft;
+  showToast(left === null ? '✅ Request sent!' : `✅ Request sent! ${left} credit${left !== 1 ? 's' : ''} left today.`, 'ok');
+  discoverIdx++;
+  renderDiscover();
+}
+
+// ── Inbox ──────────────────────────────────────────────────────
+async function loadInbox() {
+  const el = document.getElementById('inbox-list');
+  el.innerHTML = '<div class="loading-center"><span class="spinner"></span></div>';
+  const data = await api('/api/partner/requests/inbox');
+  if (!Array.isArray(data) || !data.length) {
+    el.innerHTML = `<div class="empty-state">
+      <div class="empty-state-icon">📭</div>
+      <div class="empty-state-title">No requests yet</div>
+      <div class="empty-state-sub">When someone sends you a partner request it'll show up here.</div>
+    </div>`;
+    return;
+  }
+  el.innerHTML = data.map(r => {
+    if (!r.from) return '';
+    return `<div class="inbox-item">
+      ${avatarEl(r.from.avatar, 'inbox-avatar')}
+      <div class="inbox-info">
+        <div class="inbox-time">${timeAgo(r.createdAt)}</div>
+        <div class="inbox-name" onclick="viewPublicProfile('${h(r.from.id)}','inbox')">${h(r.from.displayName)}</div>
+        <div class="inbox-pills">${pillsHtml(r.from)}</div>
+        ${r.from.bio ? `<div class="inbox-bio">${h(r.from.bio)}</div>` : ''}
+        <div class="inbox-actions">
+          <button class="btn btn-danger btn-sm" onclick="respond('${r.id}',false)">✕ Reject</button>
+          <button class="btn btn-like btn-sm" onclick="respond('${r.id}',true)">✓ Accept</button>
+          <button class="btn btn-ghost btn-sm" onclick="viewPublicProfile('${h(r.from.id)}','inbox')">View profile</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function respond(requestId, accept) {
+  const data = await api(`/api/partner/request/${requestId}/respond`, {
+    method: 'POST', body: JSON.stringify({ accept })
+  });
+  if (data.error) { showToast('❌ ' + data.error, 'err'); return; }
+  if (accept && data.chatId) {
+    showToast('🎉 It\'s a match! You can now chat.', 'ok');
+    loadInbox();
+    setTimeout(() => navTo('chats'), 1000);
+  } else {
+    showToast('Request rejected.', '');
+    loadInbox();
+  }
+}
+
+async function pollInbox() {
+  const data = await api('/api/partner/requests/inbox');
+  const count = Array.isArray(data) ? data.length : 0;
+  const badge = document.getElementById('inbox-badge');
+  if (count > 0) { badge.textContent = count; badge.style.display = ''; }
+  else badge.style.display = 'none';
+  setTimeout(pollInbox, 30000);
+}
+
+// ── Chats ──────────────────────────────────────────────────────
+async function loadChats() {
+  const el = document.getElementById('chats-list');
+  el.innerHTML = '<div class="loading-center"><span class="spinner"></span></div>';
+  const data = await api('/api/partner/chats');
+  if (!Array.isArray(data) || !data.length) {
+    el.innerHTML = `<div class="empty-state">
+      <div class="empty-state-icon">💬</div>
+      <div class="empty-state-title">No chats yet</div>
+      <div class="empty-state-sub">Accept a partner request or send one to start chatting!</div>
+      <button class="btn btn-primary" onclick="navTo('discover')">🔍 Find People</button>
+    </div>`;
+    return;
+  }
+  el.innerHTML = data.map(c => {
+    if (!c.partner) return '';
+    const unread = c.unread > 0;
+    const last = c.lastMessage
+      ? `${c.lastMessage.own ? 'You: ' : ''}${h(c.lastMessage.text.slice(0,50))}`
+      : '<span style="color:var(--hint)">No messages yet — say hi!</span>';
+    return `<div class="chat-list-item" onclick="openChat('${h(c.chatId)}','${h(c.partner.id)}','${h(c.partner.displayName)}','${h(c.partner.avatar||'')}')">
+      ${avatarEl(c.partner.avatar, 'chat-list-avatar')}
+      <div class="chat-list-info">
+        <div class="chat-list-name">${h(c.partner.displayName)}</div>
+        <div class="chat-list-last" style="${unread ? 'font-weight:700;color:var(--text)' : ''}">${last}</div>
+      </div>
+      ${c.lastMessage ? `<div class="chat-list-time">${timeAgo(c.lastMessage.createdAt)}</div>` : ''}
+      ${unread ? `<span class="nav-badge" style="position:static;margin-left:6px">${c.unread}</span>` : ''}
+    </div>`;
+  }).join('');
+  updateChatsBadge(data);
+}
+
+function updateChatsBadge(chats) {
+  const badge = document.getElementById('chats-badge');
+  const total = Array.isArray(chats) ? chats.reduce((sum, c) => sum + (c.unread || 0), 0) : 0;
+  if (total > 0) { badge.textContent = total > 9 ? '9+' : total; badge.style.display = ''; }
+  else badge.style.display = 'none';
+}
+
+async function pollChatsBadge() {
+  const data = await api('/api/partner/chats');
+  if (Array.isArray(data)) updateChatsBadge(data);
+  setTimeout(pollChatsBadge, 30000);
+}
+
+function openChat(chatId, partnerId, partnerName, partnerAvatar) {
+  currentChatId = chatId;
+  currentPartnerId = partnerId;
+  document.getElementById('chat-partner-name').textContent = partnerName;
+  const av = document.getElementById('chat-partner-avatar');
+  if (partnerAvatar) { av.src = partnerAvatar; av.style.display = ''; } else av.style.display = 'none';
+  document.getElementById('chat-messages').innerHTML = '<div class="loading-center"><span class="spinner"></span></div>';
+  showScreen('chat');
+  fetchMessages(true);
+  chatPollTimer = setInterval(() => fetchMessages(false), 4000);
+}
+
+async function fetchMessages(initial) {
+  if (!currentChatId) return;
+  const data = await api(`/api/partner/chat/${currentChatId}/messages`);
+  if (!Array.isArray(data)) return;
+  const el = document.getElementById('chat-messages');
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+  if (!data.length) {
+    el.innerHTML = '<div class="chat-empty">No messages yet.<br>Say hello! 👋</div>';
+    return;
+  }
+  let html = ''; let lastDate = '';
+  data.forEach(m => {
+    const d = fmtDate(m.createdAt);
+    if (d !== lastDate) { html += `<div class="chat-date-sep">${d}</div>`; lastDate = d; }
+    html += `<div class="msg-wrap ${m.own ? 'own' : 'other'}">
+      <div class="msg ${m.own ? 'own' : 'other'}">${h(m.text)}</div>
+      <div class="msg-time">${fmtTime(m.createdAt)}</div>
+    </div>`;
+  });
+  el.innerHTML = html;
+  if (initial || atBottom) el.scrollTop = el.scrollHeight;
+}
+
+async function sendMessage() {
+  const input = document.getElementById('chat-input');
+  const text = input.value.trim();
+  if (!text || !currentChatId) return;
+  input.value = '';
+  const data = await api(`/api/partner/chat/${currentChatId}/messages`, {
+    method: 'POST', body: JSON.stringify({ text })
+  });
+  if (data.error) { showToast('❌ ' + data.error, 'err'); input.value = text; return; }
+  fetchMessages(false);
+}
+
+// ── Public profile ─────────────────────────────────────────────
+async function viewPublicProfile(userId, from) {
+  pubProfileFrom = from || 'discover';
+  document.getElementById('pub-back-btn').onclick = () => navTo(pubProfileFrom);
+  document.getElementById('pub-profile-content').innerHTML = '<div class="loading-center"><span class="spinner"></span></div>';
+  showScreen('public-profile');
+
+  // Try local pool first, then fetch from API
+  let p = discoverPool.find(u => u.id === userId);
+  if (!p) {
+    const data = await api('/api/partner/user/' + userId);
+    if (data.error) {
+      document.getElementById('pub-profile-content').innerHTML = `<div class="empty-state"><div class="empty-state-icon">❌</div><div class="empty-state-title">Profile not found</div></div>`;
+      return;
+    }
+    p = data;
+  }
+
+  const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
+  const noCredits = !ME.isPremium && left === 0;
+  const isSelf = p.id === (ME && ME.id);
+  document.getElementById('pub-profile-content').innerHTML = `
+    ${p.avatar ? `<img class="pub-profile-avatar" src="${h(p.avatar)}" onerror="this.style.display='none'">` : `<div class="pub-profile-avatar" style="display:flex;align-items:center;justify-content:center;font-size:28px;background:var(--surface2)">👤</div>`}
+    <div class="pub-profile-name">${h(p.displayName)}</div>
+    ${p.discordTag ? `<div class="pub-profile-tag">@${h(p.discordTag)}</div>` : ''}
+    <div class="pub-profile-pills">${pillsHtml(p)}</div>
+    ${p.bio ? `<div class="pub-profile-bio">${h(p.bio)}</div>` : `<div class="pub-profile-bio" style="color:var(--hint)">No bio.</div>`}
+    ${!isSelf ? `<button class="btn btn-like btn-full" onclick="sendRequest('${h(p.id)}')" ${noCredits ? 'disabled' : ''}>
+      ${noCredits ? '🚫 No credits left today' : '💌 Send Partner Request'}
+    </button>` : `<div style="text-align:center;color:var(--muted);font-size:13px">This is you 👋</div>`}
+    <div style="margin-top:10px;text-align:center">
+      <button class="btn btn-ghost btn-sm" onclick="navTo('${pubProfileFrom}')">← Back</button>
+    </div>`;
+}
+
+// ── My Profile ─────────────────────────────────────────────────
+async function loadProfile() {
+  const data = await api('/api/partner/me');
+  if (data.error) return;
+  ME = data;
+  const av = document.getElementById('my-avatar');
+  if (ME.avatar) { av.src = ME.avatar; av.style.display = 'block'; } else av.style.display = 'none';
+  document.getElementById('my-name').textContent = ME.displayName || 'Your Profile';
+  document.getElementById('my-tag').textContent = ME.discordTag ? '@' + ME.discordTag : '';
+  const midnight = new Date(); midnight.setHours(24,0,0,0);
+  const minsLeft = Math.round((midnight - Date.now()) / 60000);
+  const resetIn = minsLeft > 60 ? Math.ceil(minsLeft/60) + 'h' : minsLeft + 'min';
+  if (ME.isPremium) {
+    document.getElementById('credits-summary').innerHTML = `
+      <div class="credits-summary-row">
+        <span class="credits-summary-label">🎟️ Request credits today</span>
+        <span class="credits-summary-value" style="color:var(--like)">⭐ Unlimited</span>
+      </div>
+      <div class="credits-summary-hint">Premium members never run out of request credits</div>`;
+  } else {
+    const left = Math.max(0, (ME.requestCredits||0) - (ME.requestsToday||0));
+    document.getElementById('credits-summary').innerHTML = `
+      <div class="credits-summary-row">
+        <span class="credits-summary-label">🎟️ Request credits today</span>
+        <span class="credits-summary-value" style="color:${left===0?'var(--danger)':left<=2?'var(--warn)':'var(--like)'}">${left} / ${ME.requestCredits||0}</span>
+      </div>
+      <div class="credits-summary-hint">Resets in ${resetIn} · Invite friends to earn +10 credits each</div>`;
+  }
+
+  const inviteUrl = ME.inviteCode ? (location.origin + '/partner?ref=' + ME.inviteCode) : '';
+  document.getElementById('my-invite-link').value = inviteUrl;
+  document.getElementById('invited-count-hint').textContent = `👥 ${ME.invitedCount||0} friend${ME.invitedCount===1?'':'s'} invited so far`;
+
+  const avWrap = document.getElementById('avatar-choice-wrap');
+  const discordOpt = ME.discordAvatar
+    ? `<img src="${h(ME.discordAvatar)}" onerror="this.style.display='none'">`
+    : `<div class="avatar-choice-ph">🎮</div>`;
+  const hasRoblox = !!ME.robloxAvatarUrl;
+  const robloxOpt = hasRoblox
+    ? `<img src="${h(ME.robloxAvatarUrl)}" onerror="this.style.display='none'">`
+    : `<div class="avatar-choice-ph">🧱</div>`;
+  avWrap.innerHTML = `
+    <div class="avatar-choice-opt ${ME.avatarChoice!=='roblox'?'active':''}" onclick="pickAvatarChoice('discord')">
+      ${discordOpt}<div class="avatar-choice-label">Discord</div>
+    </div>
+    <div class="avatar-choice-opt ${ME.avatarChoice==='roblox'?'active':''} ${hasRoblox?'':'disabled'}" onclick="${hasRoblox ? "pickAvatarChoice('roblox')" : ''}">
+      ${robloxOpt}<div class="avatar-choice-label">Roblox</div>
+      ${hasRoblox ? '' : '<div class="avatar-choice-hint">Set a Roblox username below</div>'}
+    </div>`;
+
+  document.getElementById('edit-name').value   = ME.displayName || '';
+  document.getElementById('edit-roblox').value = ME.robloxUsername || '';
+  document.getElementById('edit-age').value    = ME.age || '';
+  document.getElementById('edit-gender').value = ME.gender || '';
+  document.getElementById('edit-platform').value = ME.platform || '';
+  document.getElementById('edit-bio').value    = ME.bio || '';
+  countChars('edit-name','edit-name-count',30);
+  countChars('edit-bio','edit-bio-count',200);
+}
+
+// ── Boot ───────────────────────────────────────────────────────
+function copyPartnerInviteLink() {
+  const input = document.getElementById('my-invite-link');
+  if (!input.value) return;
+  navigator.clipboard.writeText(input.value)
+    .then(() => showToast('🔗 Invite link copied!', 'ok'))
+    .catch(() => { input.select(); showToast('Select & copy manually', 'ok'); });
+}
+
+async function pickAvatarChoice(choice) {
+  if (ME && ME.avatarChoice === choice) return;
+  const data = await api('/api/partner/me', { method: 'PATCH', body: JSON.stringify({ avatarChoice: choice }) });
+  if (data.error) { showToast('❌ ' + data.error, 'err'); return; }
+  ME = { ...ME, ...data };
+  showToast('✅ Profile picture updated!', 'ok');
+  loadProfile();
+  const av = document.getElementById('my-avatar');
+  if (ME.avatar) { av.src = ME.avatar; av.style.display = 'block'; }
+}
+
+init();
+</script>
+<script>
+  atOptions = {
+    'key' : 'b10df8b5f5db9a48ddc6c1b0d9f15ea4',
+    'format' : 'iframe',
+    'height' : 50,
+    'width' : 320,
+    'params' : {}
+  };
+</script>
+<script src="https://www.highperformanceformat.com/b10df8b5f5db9a48ddc6c1b0d9f15ea4/invoke.js">
+</script>
+</body>
+</html>
