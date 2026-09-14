@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Link Bloqueado</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:      #0d0d1a; --surface: #13132a; --surface2: #1a1a35;
+    --border:  #2a2a4a; --border2: #3a3a60;
+    --text:    #e8e8ff; --muted: #8888aa; --hint: #555577;
+    --accent:  #7289da; --accent2: #9b59b6;
+    --like:    #43b581; --danger: #ed4245; --warn: #f0a500;
+    --radius:  12px;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; min-height: 100vh; }
+  body { display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px 24px; max-width: 420px; width: 100%; text-align: center; }
+  .title { font-family: Syne, sans-serif; font-weight: 800; font-size: 22px; margin-bottom: 6px; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
+  .steps { display: flex; gap: 6px; justify-content: center; margin-bottom: 24px; }
+  .dot { width: 100%; height: 6px; border-radius: 3px; background: var(--border); }
+  .dot.done { background: var(--like); }
+  .dot.current { background: var(--accent); }
+  .step-label { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: none; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; font-weight: 600; width: 100%; padding: 13px 20px; font-size: 15px; text-decoration: none; transition: opacity 0.15s, transform 0.1s; }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-success { background: var(--like); color: #fff; }
+  .link-box { margin-top: 18px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; word-break: break-all; font-size: 13px; color: var(--accent); }
+  .copy-row { display: flex; gap: 8px; margin-top: 12px; }
+  .copy-row .btn { padding: 10px; font-size: 13px; }
+  .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .msg { font-size: 13px; color: var(--muted); margin-top: 14px; }
+  .error { color: var(--danger); font-size: 14px; margin-top: 16px; }
+  .spinner { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; margin: 20px auto; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="spinner"></div>
+  </div>
+
+<script>
+const code = location.pathname.split('/l/')[1];
+const cardEl = document.getElementById('card');
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderError(msg) {
+  cardEl.innerHTML = `<div class="title">Ups</div><div class="error">${escapeHtml(msg)}</div>`;
+}
+
+function renderSteps(data) {
+  const { totalSteps, completedSteps, label } = data;
+  const dots = Array.from({ length: totalSteps }, (_, i) => {
+    const cls = i < completedSteps ? 'done' : (i === completedSteps ? 'current' : '');
+    return `<div class="dot ${cls}"></div>`;
+  }).join('');
+  const nextStep = completedSteps + 1;
+  cardEl.innerHTML = `
+    <div class="title">Link Bloqueado</div>
+    <div class="subtitle">${label ? escapeHtml(label) : 'Completa os passos abaixo para desbloquear o link'}</div>
+    <div class="steps">${dots}</div>
+    <div class="step-label">Passo ${Math.min(nextStep, totalSteps)} de ${totalSteps}</div>
+    <a class="btn btn-primary" href="/api/gate/${code}/step/${nextStep}/go">Avançar</a>
+    <div class="msg">Vais ser levado a um Linkvertise. Depois de o completares, voltas aqui automaticamente.</div>
+  `;
+}
+
+function renderReveal() {
+  fetch(`/api/gate/${code}/reveal`).then(r => r.json()).then(data => {
+    if (data.error) return renderError(data.error);
+    cardEl.innerHTML = `
+      <div class="title">Desbloqueado! 🎉</div>
+      <div class="subtitle">Aqui está o teu link:</div>
+      <div class="link-box" id="finalLink">${escapeHtml(data.targetUrl)}</div>
+      <div class="copy-row">
+        <a class="btn btn-success" style="flex:1" href="${escapeHtml(data.targetUrl)}" target="_blank" rel="noopener">Abrir link</a>
+        <button class="btn btn-ghost" id="copyBtn" style="flex:1">Copiar</button>
+      </div>
+    `;
+    document.getElementById('copyBtn').onclick = () => {
+      navigator.clipboard.writeText(data.targetUrl);
+      const b = document.getElementById('copyBtn');
+      b.textContent = 'Copiado!';
+      setTimeout(() => b.textContent = 'Copiar', 1500);
+    };
+  }).catch(() => renderError('Não foi possível obter o link. Tenta recarregar a página.'));
+}
+
+fetch(`/api/gate/${code}/status`)
+  .then(r => r.json())
+  .then(data => {
+    if (data.error) return renderError(data.error);
+    if (data.done) return renderReveal();
+    renderSteps(data);
+  })
+  .catch(() => renderError('Não foi possível carregar este link.'));
+</script>
+</body>
+</html>
