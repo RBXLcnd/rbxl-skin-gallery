@@ -308,8 +308,8 @@ const gatedProgressSchema = new mongoose.Schema({
   completedSteps:{ type: Number, default: 0 },
   pendingStep:   { type: Number, default: null },
   pendingAt:     { type: Date, default: null },
-  pendingIp:     { type: String, default: null }, // IP de quem clicou em "Avançar" — usado como rede de segurança se o cookie se perder na ida/volta ao Linkvertise
-  discordId:     { type: String, default: null }, // conta Discord (GateAccount) a que este progresso fica associado, para aparecer no perfil
+  pendingIp:     { type: String, default: null }, // IP of whoever clicked "Continue" — used as a safety net if the cookie gets lost on the round trip to Linkvertise
+  discordId:     { type: String, default: null }, // Discord account (GateAccount) this progress is linked to, so it shows up on the profile page
   revealedAt:    { type: Date, default: null },
   updatedAt:     { type: Date, default: Date.now }
 });
@@ -318,10 +318,10 @@ gatedProgressSchema.index({ code: 1, pendingStep: 1, pendingIp: 1 });
 gatedProgressSchema.index({ discordId: 1, updatedAt: -1 });
 const GatedProgress = mongoose.model('GatedProgress', gatedProgressSchema);
 
-// ─── Gate Account (login com Discord só para o perfil de progresso dos links) ──
-// Separado do PartnerUser de propósito: aqui não é preciso preencher perfil
-// nenhum, é só "entrar com Discord" para veres o progresso dos teus links,
-// independentemente do browser/telemóvel que uses.
+// ─── Gate Account (Discord login just for the link-progress profile page) ──
+// Kept separate from PartnerUser on purpose: no profile fields to fill in
+// here, it's just "log in with Discord" to see your link progress,
+// regardless of which browser/device you're on.
 const gateAccountSchema = new mongoose.Schema({
   discordId:    { type: String, required: true, unique: true },
   discordTag:   { type: String, default: '' },
@@ -333,8 +333,8 @@ const gateAccountSchema = new mongoose.Schema({
 const GateAccount = mongoose.model('GateAccount', gateAccountSchema);
 const GATE_TOKEN_COOKIE = 'gate_token';
 
-// Lê o cookie de login, devolve a conta (ou null). Não corta a resposta —
-// quem chamar decide o que fazer se vier null.
+// Reads the login cookie, returns the account (or null). Doesn't end the
+// response — the caller decides what to do if it comes back null.
 async function getGateAccount(req) {
   const token = req.cookies && req.cookies[GATE_TOKEN_COOKIE];
   if (!token) return null;
@@ -342,10 +342,10 @@ async function getGateAccount(req) {
   return account;
 }
 
-// Versão que exige sessão — responde 401 e devolve null se não houver conta.
+// Same as above but requires a session — replies 401 and returns null if there isn't one.
 async function requireGateAccount(req, res) {
   const account = await getGateAccount(req);
-  if (!account) { res.status(401).json({ error: 'Sessão não encontrada. Inicia sessão com Discord.' }); return null; }
+  if (!account) { res.status(401).json({ error: 'Session not found. Log in with Discord.' }); return null; }
   account.lastSeen = new Date();
   await account.save();
   return account;
@@ -1757,9 +1757,9 @@ async function getOrCreateProgress(code, sessionId, req) {
       prog = await GatedProgress.findOne({ code, sessionId });
     }
   }
-  // Se a pessoa tem sessão Discord ligada (perfil) e este progresso ainda
-  // não está associado a nenhuma conta, associa agora — assim passa a
-  // aparecer no perfil mesmo que tenha começado o link antes de iniciar sessão.
+  // If the person has a Discord profile session and this progress isn't
+  // linked to an account yet, link it now — this way it shows up on the
+  // profile page even if they started the link before logging in.
   if (req && !prog.discordId) {
     const account = await getGateAccount(req);
     if (account) {
@@ -1813,10 +1813,10 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   const sessionId = getSession(req, res);
   let prog = await GatedProgress.findOne({ code: req.params.code, sessionId });
 
-  // Rede de segurança: se o cookie não sobreviveu à ida/volta ao Linkvertise
-  // (comum em Safari/iOS com proteção de rastreio, browsers dentro de apps
-  // como Discord/Instagram, ou modo privado), tenta reconhecer a pessoa pelo
-  // IP que clicou em "Avançar" para este código+passo, dentro da janela válida.
+  // Safety net: if the cookie didn't survive the round trip to Linkvertise
+  // (common on Safari/iOS tracking protection, in-app browsers like
+  // Discord/Instagram, or private mode), try to recognize the person by
+  // the IP that clicked "Continue" for this code+step, within the valid window.
   if (!prog || prog.pendingStep !== n) {
     const ip = getClientIp(req);
     const fallback = await GatedProgress.findOne({
@@ -1826,8 +1826,8 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
     }).sort({ pendingAt: -1 });
     if (fallback && fallback.pendingAt && (Date.now() - fallback.pendingAt.getTime()) <= GATE_PENDING_WINDOW_MS) {
       prog = fallback;
-      // Ressincroniza o cookie deste browser com o progresso encontrado,
-      // para os passos seguintes voltarem a funcionar normalmente.
+      // Re-sync this browser's cookie with the progress we found, so the
+      // next steps work normally again.
       res.cookie(SESSION_COOKIE, prog.sessionId, {
         httpOnly: true,
         secure: true,
@@ -1895,12 +1895,12 @@ const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || '';
 const SITE_URL              = process.env.SITE_URL || 'http://localhost:3000';
 const DISCORD_REDIRECT      = `${SITE_URL}/api/partner/auth/callback`;
 
-// ─── Gate Account — login com Discord e perfil de progresso ────
+// ─── Gate Account — Discord login and progress profile ────
 const GATE_DISCORD_REDIRECT = `${SITE_URL}/api/gateauth/callback`;
 
 app.get('/api/gateauth/discord', (req, res) => {
   if (!DISCORD_CLIENT_ID) return res.status(500).send('Discord OAuth not configured');
-  // ?from=CODE — se vieres de um link bloqueado específico, volta para lá depois do login
+  // ?from=CODE — if you came from a specific gated link, go back there after login
   const from = (req.query.from || '').toString().trim().slice(0, 32);
   const params = new URLSearchParams({
     client_id: DISCORD_CLIENT_ID,
@@ -1914,12 +1914,12 @@ app.get('/api/gateauth/discord', (req, res) => {
 
 app.get('/api/gateauth/callback', async (req, res) => {
   const { code, error, state } = req.query;
-  if (error || !code) return res.redirect('/perfil?auth=error');
+  if (error || !code) return res.redirect('/profile?auth=error');
   try {
     const tokens = await discordTokenExchange(code, GATE_DISCORD_REDIRECT);
-    if (tokens.error) return res.redirect('/perfil?auth=error');
+    if (tokens.error) return res.redirect('/profile?auth=error');
     const profile = await discordGetUser(tokens.access_token);
-    if (!profile.id) return res.redirect('/perfil?auth=error');
+    if (!profile.id) return res.redirect('/profile?auth=error');
     const avatarUrl = profile.avatar
       ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png?size=128`
       : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
@@ -1939,8 +1939,8 @@ app.get('/api/gateauth/callback', async (req, res) => {
     account.lastSeen = new Date();
     await account.save();
 
-    // Liga ao Discord qualquer progresso anónimo já feito neste browser
-    // (cookie rbxl_sid), para não se perder nada do que já tinhas começado.
+    // Link any anonymous progress already made on this browser (rbxl_sid
+    // cookie) to the Discord account, so nothing you'd already started is lost.
     const anonSid = req.cookies && req.cookies[SESSION_COOKIE];
     if (anonSid) {
       await GatedProgress.updateMany(
@@ -1951,14 +1951,14 @@ app.get('/api/gateauth/callback', async (req, res) => {
 
     res.cookie(GATE_TOKEN_COOKIE, account.sessionToken, {
       httpOnly: true, secure: true, sameSite: 'lax',
-      maxAge: 365 * 24 * 60 * 60 * 1000 // 1 ano
+      maxAge: 365 * 24 * 60 * 60 * 1000 // 1 year
     });
 
     const from = (state || '').toString().trim();
-    res.redirect(from ? `/l/${from}` : '/perfil');
+    res.redirect(from ? `/l/${from}` : '/profile');
   } catch (e) {
     console.error('Gate Discord OAuth error:', e.message);
-    res.redirect('/perfil?auth=error');
+    res.redirect('/profile?auth=error');
   }
 });
 
@@ -1972,7 +1972,7 @@ app.post('/api/gateauth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// Lista os links que esta pessoa já começou e o progresso em cada um.
+// Lists the links this person has already started and their progress on each.
 app.get('/api/gateauth/progress', async (req, res) => {
   const account = await requireGateAccount(req, res); if (!account) return;
   const progresses = await GatedProgress.find({ discordId: account.discordId }).sort({ updatedAt: -1 }).lean();
@@ -1997,8 +1997,8 @@ app.get('/api/gateauth/progress', async (req, res) => {
   res.json(out);
 });
 
-app.get('/perfil', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'perfil.html'));
+app.get('/profile', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'profile.html'));
 });
 
 // ── Helpers ──────────────────────────────────────────────────
