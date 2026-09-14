@@ -308,11 +308,48 @@ const gatedProgressSchema = new mongoose.Schema({
   completedSteps:{ type: Number, default: 0 },
   pendingStep:   { type: Number, default: null },
   pendingAt:     { type: Date, default: null },
+  pendingIp:     { type: String, default: null }, // IP de quem clicou em "Avançar" — usado como rede de segurança se o cookie se perder na ida/volta ao Linkvertise
+  discordId:     { type: String, default: null }, // conta Discord (GateAccount) a que este progresso fica associado, para aparecer no perfil
   revealedAt:    { type: Date, default: null },
   updatedAt:     { type: Date, default: Date.now }
 });
 gatedProgressSchema.index({ code: 1, sessionId: 1 }, { unique: true });
+gatedProgressSchema.index({ code: 1, pendingStep: 1, pendingIp: 1 });
+gatedProgressSchema.index({ discordId: 1, updatedAt: -1 });
 const GatedProgress = mongoose.model('GatedProgress', gatedProgressSchema);
+
+// ─── Gate Account (login com Discord só para o perfil de progresso dos links) ──
+// Separado do PartnerUser de propósito: aqui não é preciso preencher perfil
+// nenhum, é só "entrar com Discord" para veres o progresso dos teus links,
+// independentemente do browser/telemóvel que uses.
+const gateAccountSchema = new mongoose.Schema({
+  discordId:    { type: String, required: true, unique: true },
+  discordTag:   { type: String, default: '' },
+  avatar:       { type: String, default: '' },
+  sessionToken: { type: String, unique: true, sparse: true },
+  createdAt:    { type: Date, default: Date.now },
+  lastSeen:     { type: Date, default: Date.now }
+});
+const GateAccount = mongoose.model('GateAccount', gateAccountSchema);
+const GATE_TOKEN_COOKIE = 'gate_token';
+
+// Lê o cookie de login, devolve a conta (ou null). Não corta a resposta —
+// quem chamar decide o que fazer se vier null.
+async function getGateAccount(req) {
+  const token = req.cookies && req.cookies[GATE_TOKEN_COOKIE];
+  if (!token) return null;
+  const account = await GateAccount.findOne({ sessionToken: token });
+  return account;
+}
+
+// Versão que exige sessão — responde 401 e devolve null se não houver conta.
+async function requireGateAccount(req, res) {
+  const account = await getGateAccount(req);
+  if (!account) { res.status(401).json({ error: 'Sessão não encontrada. Inicia sessão com Discord.' }); return null; }
+  account.lastSeen = new Date();
+  await account.save();
+  return account;
+}
 
 // ─── Session middleware ────────────────────────────────────────
 // Gives every browser a unique session ID via cookie
@@ -1710,7 +1747,7 @@ app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
 // para ser confirmado quando o Linkvertise redireciona de volta.
 const GATE_PENDING_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 horas
 
-async function getOrCreateProgress(code, sessionId) {
+async function getOrCreateProgress(code, sessionId, req) {
   let prog = await GatedProgress.findOne({ code, sessionId });
   if (!prog) {
     try {
@@ -1720,6 +1757,16 @@ async function getOrCreateProgress(code, sessionId) {
       prog = await GatedProgress.findOne({ code, sessionId });
     }
   }
+  // Se a pessoa tem sessão Discord ligada (perfil) e este progresso ainda
+  // não está associado a nenhuma conta, associa agora — assim passa a
+  // aparecer no perfil mesmo que tenha começado o link antes de iniciar sessão.
+  if (req && !prog.discordId) {
+    const account = await getGateAccount(req);
+    if (account) {
+      prog.discordId = account.discordId;
+      await prog.save();
+    }
+  }
   return prog;
 }
 
@@ -1727,7 +1774,7 @@ app.get('/api/gate/:code/status', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code }).lean();
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId);
+  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
   res.json({
     label: link.label,
     totalSteps: link.steps.length,
@@ -1744,7 +1791,7 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   if (!link) return res.status(404).send('Link não encontrado.');
   const n = parseInt(req.params.n, 10);
   const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId);
+  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
 
   if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > link.steps.length) {
     return res.redirect('/l/' + req.params.code);
@@ -1752,6 +1799,7 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
 
   prog.pendingStep = n;
   prog.pendingAt = new Date();
+  prog.pendingIp = getClientIp(req);
   prog.updatedAt = new Date();
   await prog.save();
 
@@ -1763,7 +1811,31 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
 app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   const n = parseInt(req.params.n, 10);
   const sessionId = getSession(req, res);
-  const prog = await GatedProgress.findOne({ code: req.params.code, sessionId });
+  let prog = await GatedProgress.findOne({ code: req.params.code, sessionId });
+
+  // Rede de segurança: se o cookie não sobreviveu à ida/volta ao Linkvertise
+  // (comum em Safari/iOS com proteção de rastreio, browsers dentro de apps
+  // como Discord/Instagram, ou modo privado), tenta reconhecer a pessoa pelo
+  // IP que clicou em "Avançar" para este código+passo, dentro da janela válida.
+  if (!prog || prog.pendingStep !== n) {
+    const ip = getClientIp(req);
+    const fallback = await GatedProgress.findOne({
+      code: req.params.code,
+      pendingStep: n,
+      pendingIp: ip
+    }).sort({ pendingAt: -1 });
+    if (fallback && fallback.pendingAt && (Date.now() - fallback.pendingAt.getTime()) <= GATE_PENDING_WINDOW_MS) {
+      prog = fallback;
+      // Ressincroniza o cookie deste browser com o progresso encontrado,
+      // para os passos seguintes voltarem a funcionar normalmente.
+      res.cookie(SESSION_COOKIE, prog.sessionId, {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        maxAge: 10 * 365 * 24 * 60 * 60 * 1000
+      });
+    }
+  }
 
   const fail = (msg) => res.status(403).send(
     `<!doctype html><meta charset="utf-8"><body style="background:#0d0d1a;color:#e8e8ff;font-family:sans-serif;padding:40px;text-align:center">
@@ -1796,7 +1868,7 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId);
+  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
   if (prog.completedSteps < link.steps.length) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
@@ -1813,6 +1885,7 @@ app.get('/l/:code', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'gate.html'));
 });
 
+
 // ════════════════════════════════════════════════════════════════
 // ─── PARTNER MATCH ────────────────────────────────────────────
 // ════════════════════════════════════════════════════════════════
@@ -1821,6 +1894,112 @@ const DISCORD_CLIENT_ID     = process.env.DISCORD_CLIENT_ID     || '';
 const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || '';
 const SITE_URL              = process.env.SITE_URL || 'http://localhost:3000';
 const DISCORD_REDIRECT      = `${SITE_URL}/api/partner/auth/callback`;
+
+// ─── Gate Account — login com Discord e perfil de progresso ────
+const GATE_DISCORD_REDIRECT = `${SITE_URL}/api/gateauth/callback`;
+
+app.get('/api/gateauth/discord', (req, res) => {
+  if (!DISCORD_CLIENT_ID) return res.status(500).send('Discord OAuth not configured');
+  // ?from=CODE — se vieres de um link bloqueado específico, volta para lá depois do login
+  const from = (req.query.from || '').toString().trim().slice(0, 32);
+  const params = new URLSearchParams({
+    client_id: DISCORD_CLIENT_ID,
+    redirect_uri: GATE_DISCORD_REDIRECT,
+    response_type: 'code',
+    scope: 'identify',
+    ...(from ? { state: from } : {})
+  });
+  res.redirect(`https://discord.com/oauth2/authorize?${params}`);
+});
+
+app.get('/api/gateauth/callback', async (req, res) => {
+  const { code, error, state } = req.query;
+  if (error || !code) return res.redirect('/perfil?auth=error');
+  try {
+    const tokens = await discordTokenExchange(code, GATE_DISCORD_REDIRECT);
+    if (tokens.error) return res.redirect('/perfil?auth=error');
+    const profile = await discordGetUser(tokens.access_token);
+    if (!profile.id) return res.redirect('/perfil?auth=error');
+    const avatarUrl = profile.avatar
+      ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png?size=128`
+      : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
+
+    let account = await GateAccount.findOne({ discordId: profile.id });
+    if (!account) {
+      account = await GateAccount.create({
+        discordId: profile.id,
+        discordTag: profile.username || profile.global_name || 'User',
+        avatar: avatarUrl
+      });
+    } else {
+      account.avatar = avatarUrl;
+      account.discordTag = profile.username || profile.global_name || account.discordTag;
+    }
+    account.sessionToken = uuidv4() + '-' + uuidv4();
+    account.lastSeen = new Date();
+    await account.save();
+
+    // Liga ao Discord qualquer progresso anónimo já feito neste browser
+    // (cookie rbxl_sid), para não se perder nada do que já tinhas começado.
+    const anonSid = req.cookies && req.cookies[SESSION_COOKIE];
+    if (anonSid) {
+      await GatedProgress.updateMany(
+        { sessionId: anonSid, discordId: null },
+        { discordId: profile.id }
+      );
+    }
+
+    res.cookie(GATE_TOKEN_COOKIE, account.sessionToken, {
+      httpOnly: true, secure: true, sameSite: 'lax',
+      maxAge: 365 * 24 * 60 * 60 * 1000 // 1 ano
+    });
+
+    const from = (state || '').toString().trim();
+    res.redirect(from ? `/l/${from}` : '/perfil');
+  } catch (e) {
+    console.error('Gate Discord OAuth error:', e.message);
+    res.redirect('/perfil?auth=error');
+  }
+});
+
+app.get('/api/gateauth/me', async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  res.json({ discordId: account.discordId, discordTag: account.discordTag, avatar: account.avatar });
+});
+
+app.post('/api/gateauth/logout', (req, res) => {
+  res.clearCookie(GATE_TOKEN_COOKIE);
+  res.json({ ok: true });
+});
+
+// Lista os links que esta pessoa já começou e o progresso em cada um.
+app.get('/api/gateauth/progress', async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  const progresses = await GatedProgress.find({ discordId: account.discordId }).sort({ updatedAt: -1 }).lean();
+  if (progresses.length === 0) return res.json([]);
+  const codes = progresses.map(p => p.code);
+  const links = await GatedLink.find({ code: { $in: codes } }).lean();
+  const linkByCode = Object.fromEntries(links.map(l => [l.code, l]));
+  const out = progresses
+    .filter(p => linkByCode[p.code])
+    .map(p => {
+      const link = linkByCode[p.code];
+      return {
+        code: p.code,
+        label: link.label || '',
+        totalSteps: link.steps.length,
+        completedSteps: p.completedSteps,
+        done: p.completedSteps >= link.steps.length,
+        revealed: !!p.revealedAt,
+        updatedAt: p.updatedAt
+      };
+    });
+  res.json(out);
+});
+
+app.get('/perfil', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'perfil.html'));
+});
 
 // ── Helpers ──────────────────────────────────────────────────
 function pChatId(a, b) { return [a, b].sort().join('_'); }
@@ -1996,10 +2175,10 @@ async function discordRequestWithRetry(options, body, maxAttempts) {
 }
 
 // Exchange Discord code for access token
-async function discordTokenExchange(code) {
+async function discordTokenExchange(code, redirectUri) {
   const body = new URLSearchParams({
     client_id: DISCORD_CLIENT_ID, client_secret: DISCORD_CLIENT_SECRET,
-    grant_type: 'authorization_code', code, redirect_uri: DISCORD_REDIRECT
+    grant_type: 'authorization_code', code, redirect_uri: redirectUri || DISCORD_REDIRECT
   }).toString();
   const result = await discordRequestWithRetry({
     hostname: 'discord.com', path: '/api/oauth2/token', method: 'POST',
