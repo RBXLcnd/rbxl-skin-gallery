@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gerador Linkvertise</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c0c14; --surface: #13131f; --surface2: #1c1c2e; --surface3: #242438;
+    --border: rgba(255,255,255,0.07); --border2: rgba(255,255,255,0.13);
+    --text: #eeeeff; --muted: rgba(238,238,255,0.45); --hint: rgba(238,238,255,0.2);
+    --accent: #5865F2; --accent-dim: rgba(88,101,242,0.15);
+    --like: #57F287; --danger: #ED4245; --warn: #FAA61A;
+    --radius: 10px; --radius-lg: 14px;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; min-height: 100vh; }
+  body { padding: 24px 16px 60px; }
+  .wrap { max-width: 560px; margin: 0 auto; }
+  h1 { font-family: Syne, sans-serif; font-weight: 800; font-size: 24px; margin-bottom: 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 22px; margin-bottom: 20px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+  .input {
+    width: 100%; background: var(--surface2); border: 1px solid var(--border2); color: var(--text);
+    border-radius: 8px; padding: 11px 12px; font-family: 'DM Sans', sans-serif; font-size: 14px; outline: none;
+  }
+  .input:focus { border-color: var(--accent); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    border: none; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif;
+    font-weight: 600; padding: 11px 18px; font-size: 14px; transition: opacity .15s, transform .1s;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { opacity: .9; }
+  .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border2); }
+  .btn-sm { padding: 7px 12px; font-size: 13px; }
+  .btn-full { width: 100%; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 10px; display: none; }
+  .result { display: none; }
+  .copy-field { display: flex; gap: 6px; align-items: center; background: var(--surface2); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--accent); word-break: break-all; margin-top: 6px; }
+  .copy-field span { flex: 1; }
+  .copy-field button { flex-shrink: 0; background: var(--surface3); border: none; color: var(--text); border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  .result-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .result-actions .btn { flex: 1; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--surface3); border: 1px solid var(--border2); color: var(--text); padding: 12px 18px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 50; }
+  .toast.show { opacity: 1; }
+  .history { display: flex; flex-direction: column; gap: 8px; }
+  .history-item { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; background: var(--surface2); }
+  .history-item .orig { color: var(--hint); font-size: 12px; word-break: break-all; margin-bottom: 6px; }
+  .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 20px 0; }
+  .hint-box { font-size: 12px; color: var(--muted); background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔗 Gerador Linkvertise</h1>
+  <div class="sub">Cola um link e recebe a versão monetizada com a tua conta Linkvertise.</div>
+
+  <div class="card">
+    <div class="field">
+      <label>Link a monetizar</label>
+      <input id="urlInput" class="input" type="text" placeholder="https://exemplo.com/o-meu-conteudo" autocomplete="off">
+    </div>
+    <button class="btn btn-primary btn-full" onclick="gerarLink()">Gerar link monetizado</button>
+    <div class="err" id="err"></div>
+
+    <div class="result" id="result">
+      <div class="field" style="margin-top:18px;margin-bottom:0">
+        <label>Link monetizado</label>
+        <div class="copy-field">
+          <span id="outLink"></span>
+          <button onclick="copiar()">Copiar</button>
+        </div>
+      </div>
+      <div class="result-actions">
+        <button class="btn btn-ghost btn-sm" onclick="abrir()">Abrir</button>
+        <button class="btn btn-ghost btn-sm" onclick="limpar()">Novo link</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hint-box">ID Linkvertise usado: <b>3040044</b>. O link gerado funciona sem precisares de criar nada manualmente no painel do Linkvertise.</div>
+
+  <div id="historyWrap">
+    <label style="display:block;font-size:13px;color:var(--muted);margin-bottom:10px;font-weight:600">Histórico recente</label>
+    <div class="history" id="history"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const LINKVERTISE_ID = 3040044;
+const HISTORY_KEY = 'lv_history';
+const MAX_HISTORY = 10;
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+function normalizeUrl(raw) {
+  let u = (raw || '').trim();
+  if (!u) return null;
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  try {
+    new URL(u);
+    return u;
+  } catch {
+    return null;
+  }
+}
+
+function buildLinkvertiseUrl(targetUrl) {
+  const random = Math.random() * 1000;
+  const encoded = btoa(encodeURI(targetUrl));
+  return `https://link-to.net/${LINKVERTISE_ID}/${random}/dynamic?r=${encoded}`;
+}
+
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; }
+}
+
+function saveHistory(list) {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
+}
+
+function renderHistory() {
+  const list = loadHistory();
+  const wrap = document.getElementById('history');
+  if (!list.length) {
+    wrap.innerHTML = '<div class="empty">Ainda não geraste nenhum link.</div>';
+    return;
+  }
+  wrap.innerHTML = list.map(item => `
+    <div class="history-item">
+      <div class="orig">${escapeHtml(item.original)}</div>
+      <div class="copy-field">
+        <span>${escapeHtml(item.link)}</span>
+        <button onclick="copiarTexto('${item.link.replace(/'/g, "\\'")}')">Copiar</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+let currentLink = '';
+
+function gerarLink() {
+  const err = document.getElementById('err');
+  const input = document.getElementById('urlInput');
+  err.style.display = 'none';
+
+  const url = normalizeUrl(input.value);
+  if (!url) {
+    err.textContent = 'Introduz um link válido.';
+    err.style.display = 'block';
+    return;
+  }
+
+  currentLink = buildLinkvertiseUrl(url);
+  document.getElementById('outLink').textContent = currentLink;
+  document.getElementById('result').style.display = 'block';
+
+  const history = loadHistory();
+  history.unshift({ original: url, link: currentLink, at: Date.now() });
+  saveHistory(history);
+  renderHistory();
+}
+
+function copiar() {
+  copiarTexto(currentLink);
+}
+
+function copiarTexto(text) {
+  navigator.clipboard.writeText(text).then(() => toast('Link copiado!')).catch(() => toast('Não foi possível copiar'));
+}
+
+function abrir() {
+  if (currentLink) window.open(currentLink, '_blank');
+}
+
+function limpar() {
+  document.getElementById('urlInput').value = '';
+  document.getElementById('result').style.display = 'none';
+  currentLink = '';
+  document.getElementById('urlInput').focus();
+}
+
+document.getElementById('urlInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') gerarLink();
+});
+
+renderHistory();
+</script>
+</body>
+</html>
