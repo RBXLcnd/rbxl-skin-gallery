@@ -2696,6 +2696,11 @@ app.get('/links', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'links.html'));
 });
 
+// Página com o gerador de links monetizados Linkvertise (ID fixo do dono do site).
+app.get('/linkvertise', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'linkvertise.html'));
+});
+
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
