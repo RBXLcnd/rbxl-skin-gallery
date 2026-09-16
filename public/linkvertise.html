@@ -53,10 +53,42 @@
   .history-item .orig { color: var(--hint); font-size: 12px; word-break: break-all; margin-bottom: 6px; }
   .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 20px 0; }
   .hint-box { font-size: 12px; color: var(--muted); background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; line-height: 1.5; }
+
+  #loginCard { max-width: 380px; margin: 80px auto 0; text-align: center; }
+  #loginCard h1 { font-size: 20px; margin-bottom: 6px; }
+  #loginCard .sub { margin-bottom: 24px; }
+  .discord-btn { display: inline-flex; align-items: center; gap: 10px; background: #5865f2; color: #fff; border: none; border-radius: 10px; padding: 13px 24px; font-size: 15px; font-weight: 700; cursor: pointer; text-decoration: none; transition: opacity .15s; }
+  .discord-btn:hover { opacity: .9; }
+  .discord-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .privacy { color: var(--hint); font-size: 12px; margin-top: 16px; line-height: 1.5; }
+  .spinner { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; margin: 20px auto; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .who-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .who-bar img { width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; }
+  .who-bar .name { flex: 1; font-size: 13px; font-weight: 600; }
+  .logout-btn { background: none; border: none; color: var(--muted); font-size: 12px; cursor: pointer; text-decoration: underline; padding: 0; }
 </style>
 </head>
 <body>
-<div class="wrap">
+
+<div id="loginCard" class="card" style="display:none">
+  <h1>🔗 Gerador Linkvertise</h1>
+  <div class="sub">Precisas de iniciar sessão com Discord para gerar links — assim sabemos quem gerou cada um.</div>
+  <a class="discord-btn" href="/api/gateauth/discord?from=__lv__">
+    <svg viewBox="0 0 71 55" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M60.105 4.898A58.55 58.55 0 0045.719.608a.22.22 0 00-.233.11 40.784 40.784 0 00-1.8 3.697c-5.456-.817-10.882-.817-16.235 0-.485-1.164-1.201-2.587-1.815-3.697a.228.228 0 00-.233-.11 58.394 58.394 0 00-14.385 4.29.207.207 0 00-.095.082C1.578 18.73-.944 32.144.293 45.39a.244.244 0 00.093.167c6.073 4.46 11.955 7.167 17.729 8.962a.23.23 0 00.249-.082 42.08 42.08 0 003.627-5.9.225.225 0 00-.123-.312 38.772 38.772 0 01-5.539-2.64.228.228 0 01-.022-.378c.372-.279.744-.569 1.1-.862a.22.22 0 01.23-.031c11.619 5.304 24.198 5.304 35.68 0a.219.219 0 01.233.028c.356.293.728.586 1.103.865a.228.228 0 01-.02.378 36.384 36.384 0 01-5.54 2.637.227.227 0 00-.121.315 47.249 47.249 0 003.624 5.897.225.225 0 00.249.084c5.801-1.794 11.684-4.502 17.757-8.961a.228.228 0 00.092-.164c1.48-15.315-2.48-28.618-10.497-40.412a.18.18 0 00-.093-.084zm-36.38 32.427c-3.497 0-6.38-3.211-6.38-7.156 0-3.944 2.827-7.156 6.38-7.156 3.583 0 6.438 3.24 6.382 7.156 0 3.945-2.827 7.156-6.381 7.156zm23.593 0c-3.498 0-6.38-3.211-6.38-7.156 0-3.944 2.826-7.156 6.38-7.156 3.582 0 6.437 3.24 6.38 7.156 0 3.945-2.826 7.156-6.38 7.156z" fill="#fff"/></svg>
+    Iniciar sessão com Discord
+  </a>
+  <div class="privacy">Só acedemos ao teu username e avatar do Discord.</div>
+</div>
+
+<div class="wrap" id="app" style="display:none">
+  <div class="who-bar">
+    <img id="whoAvatar" src="" alt="">
+    <div class="name" id="whoName"></div>
+    <button class="logout-btn" onclick="logout()">sair</button>
+  </div>
+
   <h1>🔗 Gerador Linkvertise</h1>
   <div class="sub">Cola um link e recebe a versão monetizada com a tua conta Linkvertise.</div>
 
@@ -83,57 +115,49 @@
     </div>
   </div>
 
-  <div class="hint-box">ID Linkvertise usado: <b>3040044</b>. O link gerado funciona sem precisares de criar nada manualmente no painel do Linkvertise.</div>
+  <div class="hint-box">ID Linkvertise usado: <b>3040044</b>. O link gerado funciona sem precisares de criar nada manualmente no painel do Linkvertise. Cada link fica associado à tua conta Discord.</div>
 
   <div id="historyWrap">
-    <label style="display:block;font-size:13px;color:var(--muted);margin-bottom:10px;font-weight:600">Histórico recente</label>
+    <label style="display:block;font-size:13px;color:var(--muted);margin-bottom:10px;font-weight:600">O teu histórico recente</label>
     <div class="history" id="history"></div>
   </div>
 </div>
 
+<div id="loadingCard" class="card" style="max-width:340px;margin:80px auto 0"><div class="spinner"></div></div>
+
 <div class="toast" id="toast"></div>
 
 <script>
-const LINKVERTISE_ID = 3040044;
-const HISTORY_KEY = 'lv_history';
-const MAX_HISTORY = 10;
+const $ = id => document.getElementById(id);
 
 function toast(msg) {
-  const t = document.getElementById('toast');
+  const t = $('toast');
   t.textContent = msg;
   t.classList.add('show');
   setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    ...opts
+  });
+  let data;
+  try { data = await res.json(); } catch { data = {}; }
+  if (!res.ok && !data.error) data.error = 'Erro (' + res.status + ')';
+  return data;
 }
 
 function normalizeUrl(raw) {
   let u = (raw || '').trim();
   if (!u) return null;
   if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
-  try {
-    new URL(u);
-    return u;
-  } catch {
-    return null;
-  }
+  try { new URL(u); return u; } catch { return null; }
 }
 
-function buildLinkvertiseUrl(targetUrl) {
-  const random = Math.random() * 1000;
-  const encoded = btoa(encodeURI(targetUrl));
-  return `https://link-to.net/${LINKVERTISE_ID}/${random}/dynamic?r=${encoded}`;
-}
-
-function loadHistory() {
-  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; }
-}
-
-function saveHistory(list) {
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
-}
-
-function renderHistory() {
-  const list = loadHistory();
-  const wrap = document.getElementById('history');
+function renderHistory(list) {
+  const wrap = $('history');
   if (!list.length) {
     wrap.innerHTML = '<div class="empty">Ainda não geraste nenhum link.</div>';
     return;
@@ -150,14 +174,19 @@ function renderHistory() {
 }
 
 function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 let currentLink = '';
 
-function gerarLink() {
-  const err = document.getElementById('err');
-  const input = document.getElementById('urlInput');
+async function loadHistory() {
+  const list = await api('/api/linkvertise/history');
+  renderHistory(Array.isArray(list) ? list : []);
+}
+
+async function gerarLink() {
+  const err = $('err');
+  const input = $('urlInput');
   err.style.display = 'none';
 
   const url = normalizeUrl(input.value);
@@ -167,14 +196,17 @@ function gerarLink() {
     return;
   }
 
-  currentLink = buildLinkvertiseUrl(url);
-  document.getElementById('outLink').textContent = currentLink;
-  document.getElementById('result').style.display = 'block';
+  const data = await api('/api/linkvertise/generate', { method: 'POST', body: JSON.stringify({ url }) });
+  if (data.error) {
+    err.textContent = data.error;
+    err.style.display = 'block';
+    return;
+  }
 
-  const history = loadHistory();
-  history.unshift({ original: url, link: currentLink, at: Date.now() });
-  saveHistory(history);
-  renderHistory();
+  currentLink = data.link;
+  $('outLink').textContent = currentLink;
+  $('result').style.display = 'block';
+  loadHistory();
 }
 
 function copiar() {
@@ -190,17 +222,35 @@ function abrir() {
 }
 
 function limpar() {
-  document.getElementById('urlInput').value = '';
-  document.getElementById('result').style.display = 'none';
+  $('urlInput').value = '';
+  $('result').style.display = 'none';
   currentLink = '';
-  document.getElementById('urlInput').focus();
+  $('urlInput').focus();
 }
 
-document.getElementById('urlInput').addEventListener('keydown', e => {
-  if (e.key === 'Enter') gerarLink();
+async function logout() {
+  await api('/api/gateauth/logout', { method: 'POST' });
+  location.reload();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  $('urlInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') gerarLink(); });
 });
 
-renderHistory();
+async function init() {
+  const me = await api('/api/gateauth/me');
+  $('loadingCard').style.display = 'none';
+  if (me.error) {
+    $('loginCard').style.display = 'block';
+    return;
+  }
+  $('whoAvatar').src = me.avatar;
+  $('whoName').textContent = me.discordTag;
+  $('app').style.display = 'block';
+  loadHistory();
+}
+
+init();
 </script>
 </body>
 </html>
