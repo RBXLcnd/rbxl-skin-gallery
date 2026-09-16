@@ -333,6 +333,20 @@ const gateAccountSchema = new mongoose.Schema({
 const GateAccount = mongoose.model('GateAccount', gateAccountSchema);
 const GATE_TOKEN_COOKIE = 'gate_token';
 
+// ─── Linkvertise Gen (histórico do gerador rápido em /linkvertise) ──
+// Cada link gerado no /linkvertise fica associado à conta Discord (GateAccount)
+// de quem o gerou, para o admin poder ver quem gerou o quê e quantos.
+const linkvertiseGenSchema = new mongoose.Schema({
+  discordId:    { type: String, required: true },
+  discordTag:   { type: String, default: '' },
+  originalUrl:  { type: String, required: true },
+  generatedUrl: { type: String, required: true },
+  createdAt:    { type: Date, default: Date.now }
+});
+linkvertiseGenSchema.index({ discordId: 1, createdAt: -1 });
+const LinkvertiseGen = mongoose.model('LinkvertiseGen', linkvertiseGenSchema);
+const LINKVERTISE_ID = 3040044; // ID Linkvertise fixo do dono do site
+
 // Reads the login cookie, returns the account (or null). Doesn't end the
 // response — the caller decides what to do if it comes back null.
 async function getGateAccount(req) {
@@ -1955,6 +1969,7 @@ app.get('/api/gateauth/callback', async (req, res) => {
     });
 
     const from = (state || '').toString().trim();
+    if (from === '__lv__') return res.redirect('/linkvertise');
     res.redirect(from ? `/l/${from}` : '/profile');
   } catch (e) {
     console.error('Gate Discord OAuth error:', e.message);
@@ -1995,6 +2010,57 @@ app.get('/api/gateauth/progress', async (req, res) => {
       };
     });
   res.json(out);
+});
+
+// ─── Linkvertise Gen — gerador rápido em /linkvertise (exige login Discord) ──
+// Gera o link monetizado no servidor (para poder ficar associado a quem o pediu)
+// e grava um registo para o admin conseguir ver quem gerou o quê.
+app.post('/api/linkvertise/generate', async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+
+  let url = (req.body && req.body.url || '').toString().trim();
+  if (!url) return res.status(400).json({ error: 'Introduz um link válido.' });
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  try { new URL(url); } catch { return res.status(400).json({ error: 'Introduz um link válido.' }); }
+
+  const random = Math.random() * 1000;
+  const encoded = Buffer.from(encodeURI(url), 'utf8').toString('base64');
+  const generatedUrl = `https://link-to.net/${LINKVERTISE_ID}/${random}/dynamic?r=${encoded}`;
+
+  await LinkvertiseGen.create({
+    discordId: account.discordId,
+    discordTag: account.discordTag,
+    originalUrl: url,
+    generatedUrl
+  });
+
+  res.json({ link: generatedUrl });
+});
+
+// Histórico recente (apenas do próprio utilizador) para mostrar na página.
+app.get('/api/linkvertise/history', async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  const items = await LinkvertiseGen.find({ discordId: account.discordId })
+    .sort({ createdAt: -1 }).limit(10).lean();
+  res.json(items.map(i => ({ original: i.originalUrl, link: i.generatedUrl, at: i.createdAt })));
+});
+
+// ─── Admin: Linkvertise Gen — quem gerou o quê e quantos ────────
+app.get('/api/admin/linkvertise', adminAuth, async (req, res) => {
+  const items = await LinkvertiseGen.find().sort({ createdAt: -1 }).limit(1000).lean();
+  const byUser = {};
+  for (const it of items) {
+    if (!byUser[it.discordId]) {
+      byUser[it.discordId] = { discordId: it.discordId, discordTag: it.discordTag, count: 0 };
+    }
+    byUser[it.discordId].discordTag = it.discordTag || byUser[it.discordId].discordTag;
+    byUser[it.discordId].count++;
+  }
+  res.json({
+    total: items.length,
+    users: Object.values(byUser).sort((a, b) => b.count - a.count),
+    items
+  });
 });
 
 app.get('/profile', (req, res) => {
