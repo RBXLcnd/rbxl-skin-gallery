@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Support RSG Server — RBXL Skin Gallery</title>
+<meta name="description" content="Support RBXL Skin Gallery with a donation and help keep the site online and ad-light.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💜</text></svg>">
+<script>
+  (function () {
+    var t = localStorage.getItem('rbxl_theme') || 'dark';
+    if (t === 'light') document.documentElement.classList.add('light');
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0c0c14; --surface: #13131f; --surface2: #1c1c2e; --surface3: #242438;
+    --border: rgba(255,255,255,0.07); --border2: rgba(255,255,255,0.13);
+    --text: #eeeeff; --muted: rgba(238,238,255,0.55); --hint: rgba(238,238,255,0.25);
+    --accent: #5865F2; --accent-dim: rgba(88,101,242,0.15);
+    --love: #FF6B9D; --like: #57F287;
+    --radius: 10px; --radius-lg: 16px;
+  }
+  html.light {
+    --bg: #f0f0fa; --surface: #ffffff; --surface2: #e8e8f5; --surface3: #dcdcee;
+    --border: rgba(0,0,0,0.09); --border2: rgba(0,0,0,0.16);
+    --text: #0e0e22; --muted: rgba(14,14,34,0.6); --hint: rgba(14,14,34,0.3);
+    --like: #22a855;
+  }
+  html, body { background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; min-height: 100vh; }
+  body { font-size: 15px; line-height: 1.55; padding: 24px 16px 70px; }
+  .wrap { max-width: 560px; margin: 0 auto; }
+
+  .top-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+  .back { color: var(--muted); text-decoration: none; font-size: 14px; }
+  .back:hover { color: var(--text); }
+
+  .hero {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: 34px 26px 28px; text-align: center; position: relative; overflow: hidden;
+  }
+  .hero::before {
+    content: ''; position: absolute; inset: -40% -20% auto -20%; height: 220px;
+    background: radial-gradient(closest-side, rgba(255,107,157,0.18), transparent 70%);
+    pointer-events: none;
+  }
+  .heart { font-size: 44px; display: inline-block; animation: beat 1.8s ease-in-out infinite; position: relative; }
+  @keyframes beat { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+  h1 { font-family: Syne, sans-serif; font-weight: 800; font-size: 26px; letter-spacing: -0.3px; margin: 10px 0 8px; position: relative; }
+  .lead { color: var(--muted); font-size: 14.5px; max-width: 420px; margin: 0 auto; position: relative; }
+
+  .section-title {
+    font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em;
+    margin: 26px 0 10px 4px; font-weight: 600;
+  }
+
+  .methods { display: flex; flex-direction: column; gap: 10px; }
+  .method {
+    display: flex; align-items: center; gap: 14px; text-decoration: none; color: var(--text);
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: 15px 16px; transition: border-color .15s, transform .1s, background .15s; cursor: pointer;
+    font-family: inherit; font-size: inherit; text-align: left; width: 100%;
+  }
+  .method:hover { border-color: var(--accent); background: var(--surface2); }
+  .method:active { transform: scale(0.99); }
+  .method-ico {
+    width: 42px; height: 42px; border-radius: 11px; flex-shrink: 0; display: flex;
+    align-items: center; justify-content: center; font-size: 21px; background: var(--surface2);
+  }
+  .method-body { flex: 1; min-width: 0; }
+  .method-name { font-weight: 600; font-size: 15px; }
+  .method-sub { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .method-go { color: var(--hint); font-size: 18px; }
+  .method.disabled { opacity: 0.45; pointer-events: none; }
+
+
+  .robux-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .robux {
+    display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text);
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; font-weight: 600; font-size: 14px;
+    transition: border-color .15s, background .15s, transform .1s;
+  }
+  .robux:hover { border-color: var(--like); background: var(--surface2); }
+  .robux:active { transform: scale(0.98); }
+  .robux-ico { font-size: 18px; }
+  @media (max-width: 380px) { .robux-grid { grid-template-columns: 1fr; } }
+
+  .note { color: var(--hint); font-size: 12px; text-align: center; margin-top: 22px; line-height: 1.6; }
+
+  .toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(80px);
+    background: var(--surface3); border: 1px solid var(--border2); color: var(--text);
+    padding: 11px 18px; border-radius: 10px; font-size: 13px; z-index: 50; pointer-events: none;
+    transition: transform .3s cubic-bezier(.34,1.56,.64,1); white-space: nowrap; max-width: 90vw;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+  .toast.success { border-color: rgba(87,242,135,0.45); }
+
+  @media (max-width: 480px) {
+    h1 { font-size: 22px; }
+    .hero { padding: 28px 18px 22px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top-row"><a class="back" href="/">← Back to gallery</a></div>
+
+  <section class="hero">
+    <div class="heart">💜</div>
+    <h1>Support RSG Server</h1>
+    <p class="lead">The site is free for everyone. Donations help cover hosting and keep it running and growing. Every bit counts, thank you!</p>
+  </section>
+
+  <div class="section-title">Donate with Robux</div>
+  <div class="robux-grid" id="robux"></div>
+
+  <div class="section-title">Donate with money</div>
+  <div class="methods" id="methods"></div>
+
+  <p class="note">Donations are voluntary and non-refundable, and don't give any special privileges.<br>This site is not affiliated with Roblox Corporation.</p>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ════════════════════════════════════════════════════════════
+  //  CONFIG — mete aqui os teus links/endereços de pagamento.
+  //  `url`  → abre o link
+  //  `copy` → mostra um endereço que se copia ao clicar (ex: cripto)
+  //  Deixa vazio ('') para o método aparecer desativado.
+  // ════════════════════════════════════════════════════════════
+  var METHODS = [
+    { icon: '☕', name: 'Ko-fi', sub: 'One-time or monthly', url: 'https://ko-fi.com/uno_de_tres' }
+  ];
+
+  var ROBUX = [
+    ['5 Robux Donation',    '2053080551'],
+    ['10 Robux Donation',   '2054058550'],
+    ['50 Robux Donation',   '2054190509'],
+    ['100 Robux Donation',  '2053908576'],
+    ['200 Robux Donation',  '2053092499'],
+    ['500 Robux Donation',  '2052894552'],
+    ['1K Robux Donation',   '2054064480'],
+    ['2K Robux Donation',   '2054244435']
+  ];
+  var rbox = document.getElementById('robux');
+  ROBUX.forEach(function (r) {
+    var a = document.createElement('a');
+    a.className = 'robux';
+    a.href = 'https://www.roblox.com/game-pass/' + r[1];
+    a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.innerHTML = '<span class="robux-ico">🟢</span><span></span>';
+    a.lastChild.textContent = r[0];
+    rbox.appendChild(a);
+  });
+
+  function toast(msg, cls) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast show ' + (cls || '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.className = 'toast'; }, 2400);
+  }
+
+  function copyText(txt) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () { toast('📋 Address copied!', 'success'); });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast('📋 Address copied!', 'success'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  }
+
+  var box = document.getElementById('methods');
+  METHODS.forEach(function (m) {
+    var configured = !!(m.url || m.copy);
+    var el = document.createElement(m.url ? 'a' : 'button');
+    el.className = 'method' + (configured ? '' : ' disabled');
+    el.innerHTML =
+      '<span class="method-ico"></span>' +
+      '<span class="method-body"><div class="method-name"></div><div class="method-sub"></div></span>' +
+      '<span class="method-go">' + (m.copy ? '⧉' : '→') + '</span>';
+    el.querySelector('.method-ico').textContent = m.icon;
+    el.querySelector('.method-name').textContent = m.name;
+    el.querySelector('.method-sub').textContent = configured ? m.sub : 'Coming soon';
+    if (m.url) {
+      el.target = '_blank'; el.rel = 'noopener noreferrer';
+      el.href = m.url;
+    } else if (m.copy) {
+      el.addEventListener('click', function () { copyText(m.copy); });
+    }
+    box.appendChild(el);
+  });
+</script>
+</body>
+</html>

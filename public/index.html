@@ -516,6 +516,32 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    /* ── Floating donate button (bottom-right corner) ── */
+    .donate-fab {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 90;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #FF6B9D, #5865F2);
+      color: #fff;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+      transition: transform .15s, box-shadow .15s;
+    }
+    .donate-fab:hover { transform: translateY(-2px); box-shadow: 0 8px 26px rgba(88,101,242,0.45); }
+    .donate-fab:active { transform: scale(0.96); }
+    @media (max-width: 640px) {
+      .donate-fab { right: 12px; bottom: 12px; padding: 9px 13px; font-size: 12px; }
+    }
+
     /* ── Toast ── */
     .toast {
       position: fixed;
@@ -1051,6 +1077,8 @@
     <button class="btn btn-primary btn-full" onclick="acceptDisclaimer()">I Understand & Agree</button>
   </div>
 </div>
+
+<a class="donate-fab" href="/donate" title="Support the site">💜 Donate</a>
 
 <header class="header">
   <div class="logo">
