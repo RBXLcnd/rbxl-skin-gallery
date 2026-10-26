@@ -2767,6 +2767,11 @@ app.get('/linkvertise', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'linkvertise.html'));
 });
 
+// Página de donations.
+app.get('/donate', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'donate.html'));
+});
+
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
