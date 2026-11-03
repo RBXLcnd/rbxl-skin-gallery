@@ -104,12 +104,11 @@
       <input class="input" id="label" placeholder="ex: Skin X — link do grupo">
     </div>
     <div class="field">
-      <label>Passos de Linkvertise</label>
-      <div class="steps-list" id="stepsList"></div>
-      <button class="btn btn-ghost btn-sm" onclick="addStep()">+ Adicionar passo</button>
+      <label>Número de passos de Linkvertise</label>
+      <input class="input" id="stepCount" type="number" min="1" max="20" value="5">
     </div>
     <div class="hint-box">
-      Cada passo precisa do URL do Linkvertise já criado na tua conta. Depois de criares o link aqui, vais buscar o URL de confirmação de cada passo (aparece na lista abaixo) e configurá-lo como destino final desse Linkvertise.
+      Os links de Linkvertise são criados automaticamente. Só tens de colar o link valioso e escolher quantos passos o utilizador tem de passar.
     </div>
     <button class="btn btn-primary btn-full" onclick="createLink()">Criar link bloqueado</button>
     <div class="err" id="createErr"></div>
@@ -204,52 +203,24 @@ async function logout() {
   checkAuth();
 }
 
-// ── Step inputs ───────────────────────────────────────
-let stepCount = 0;
-function addStep(value = '') {
-  stepCount++;
-  const row = document.createElement('div');
-  row.className = 'step-row';
-  row.innerHTML = `
-    <div class="num">${stepCount}.</div>
-    <input class="input step-input" placeholder="URL do Linkvertise (passo ${stepCount})" value="${value.replace(/"/g,'&quot;')}">
-    <button class="rm" onclick="this.parentElement.remove(); renumberSteps()" title="Remover">×</button>
-  `;
-  $('stepsList').appendChild(row);
-}
-function renumberSteps() {
-  const rows = $('stepsList').querySelectorAll('.step-row');
-  rows.forEach((row, i) => {
-    row.querySelector('.num').textContent = (i + 1) + '.';
-    row.querySelector('.step-input').placeholder = `URL do Linkvertise (passo ${i + 1})`;
-  });
-  stepCount = rows.length;
-}
-addStep(); // começa com 1 passo
-
 // ── Create ────────────────────────────────────────────
 async function createLink() {
   $('createErr').style.display = 'none';
   const targetUrl = $('targetUrl').value.trim();
   const label = $('label').value.trim();
-  const steps = Array.from(document.querySelectorAll('.step-input'))
-    .map(i => i.value.trim())
-    .filter(Boolean);
+  const stepCount = parseInt($('stepCount').value, 10);
 
   if (!targetUrl) return showErr('createErr', 'Falta o link valioso.');
-  if (steps.length === 0) return showErr('createErr', 'Adiciona pelo menos 1 passo de Linkvertise.');
+  if (!stepCount || stepCount < 1 || stepCount > 20) return showErr('createErr', 'Número de passos tem de ser entre 1 e 20.');
 
   const data = await api('/api/admin/gated-links', {
     method: 'POST',
-    body: JSON.stringify({ targetUrl, label, steps })
+    body: JSON.stringify({ targetUrl, label, stepCount })
   });
   if (data.error) return showErr('createErr', data.error);
 
   $('targetUrl').value = '';
   $('label').value = '';
-  $('stepsList').innerHTML = '';
-  stepCount = 0;
-  addStep();
   showToast('✅ Link criado');
   loadList();
 }
@@ -295,7 +266,6 @@ function renderItem(item) {
         <button onclick="copyText('${publicUrl}')">Copiar</button>
       </div>
       <div class="item-actions">
-        <button class="btn btn-ghost btn-sm" onclick="toggleSteps(this)">Ver URLs de confirmação</button>
         <button class="btn btn-danger btn-sm" onclick="deleteLink('${item.code}')">Eliminar</button>
       </div>
       <div class="step-confirm-list">${stepConfirms}</div>
