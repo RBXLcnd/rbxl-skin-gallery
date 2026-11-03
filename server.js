@@ -1718,20 +1718,23 @@ app.get('/api/admin/gated-links', adminAuth, async (req, res) => {
   res.json(items);
 });
 
+// Cria um link dinâmico do Linkvertise cujo destino final é `destUrl`.
+// Mesmo formato usado no gerador /linkvertise.
+function buildLinkvertiseUrl(destUrl) {
+  const random = Math.random() * 1000;
+  const encoded = Buffer.from(encodeURI(destUrl), 'utf8').toString('base64');
+  return `https://link-to.net/${LINKVERTISE_ID}/${random}/dynamic?r=${encoded}`;
+}
+
 app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
-  const { targetUrl, steps, label } = req.body || {};
+  const { targetUrl, label } = req.body || {};
   if (!targetUrl || typeof targetUrl !== 'string' || !targetUrl.trim()) {
     return res.status(400).json({ error: 'targetUrl em falta' });
   }
-  if (!Array.isArray(steps) || steps.length === 0) {
-    return res.status(400).json({ error: 'É preciso pelo menos 1 passo de Linkvertise' });
-  }
-  const cleanSteps = steps
-    .map(s => (typeof s === 'string' ? s : s && s.linkvertiseUrl))
-    .filter(Boolean)
-    .map(url => ({ linkvertiseUrl: String(url).trim() }));
-  if (cleanSteps.length === 0) {
-    return res.status(400).json({ error: 'Passos de Linkvertise inválidos' });
+
+  const stepCount = parseInt(req.body.stepCount, 10);
+  if (!Number.isInteger(stepCount) || stepCount < 1 || stepCount > 20) {
+    return res.status(400).json({ error: 'O número de passos tem de ser entre 1 e 20' });
   }
 
   let code;
@@ -1740,6 +1743,14 @@ app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
     if (!(await GatedLink.exists({ code: candidate }))) { code = candidate; break; }
   }
   if (!code) return res.status(500).json({ error: 'Não foi possível gerar código único, tenta novamente' });
+
+  // Gera automaticamente 1 link Linkvertise por passo, com o destino a apontar
+  // para o /confirm desse passo neste site.
+  const cleanSteps = [];
+  for (let n = 1; n <= stepCount; n++) {
+    const confirmUrl = `${SITE_URL}/api/gate/${code}/step/${n}/confirm`;
+    cleanSteps.push({ linkvertiseUrl: buildLinkvertiseUrl(confirmUrl) });
+  }
 
   const doc = await GatedLink.create({
     code,
@@ -1865,7 +1876,7 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   }
   // Verificação de referrer: o Linkvertise deve ter sido a origem do redirect.
   const referer = (req.get('referer') || '').toLowerCase();
-  if (referer && !referer.includes('linkvertise')) {
+  if (referer && !referer.includes('linkvertise') && !referer.includes('link-to.net')) {
     return fail('Não passaste pelo Linkvertise. Usa o botão da página.');
   }
 
