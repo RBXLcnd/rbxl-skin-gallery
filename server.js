@@ -1884,7 +1884,7 @@ app.get('/api/gate/:code/status', async (req, res) => {
   const sessionId = getSession(req, res);
   const prog = await getOrCreateProgress(req.params.code, sessionId, req);
   res.json({
-    label: link.label,
+    label: link.name || link.label,
     totalSteps: link.steps.length,
     completedSteps: prog.completedSteps,
     done: prog.completedSteps >= link.steps.length,
@@ -2095,7 +2095,7 @@ app.get('/api/gateauth/progress', async (req, res) => {
       const link = linkByCode[p.code];
       return {
         code: p.code,
-        label: link.label || '',
+        label: link.name || link.label || '',
         totalSteps: link.steps.length,
         completedSteps: p.completedSteps,
         done: p.completedSteps >= link.steps.length,
