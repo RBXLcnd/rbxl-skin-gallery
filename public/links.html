@@ -100,6 +100,14 @@
       <input class="input" id="targetUrl" placeholder="https://...">
     </div>
     <div class="field">
+      <label>Nome do link (aparece no painel do Discord)</label>
+      <input class="input" id="name" placeholder="ex: Sword Skin">
+    </div>
+    <div class="field">
+      <label>Foto (opcional, aparece no painel do Discord)</label>
+      <input class="input" id="photo" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+    </div>
+    <div class="field">
       <label>Nota interna (opcional, só o admin vê)</label>
       <input class="input" id="label" placeholder="ex: Skin X — link do grupo">
     </div>
@@ -208,21 +216,52 @@ async function createLink() {
   $('createErr').style.display = 'none';
   const targetUrl = $('targetUrl').value.trim();
   const label = $('label').value.trim();
+  const name = $('name').value.trim();
+  const photoFile = $('photo').files[0];
   const stepCount = parseInt($('stepCount').value, 10);
 
   if (!targetUrl) return showErr('createErr', 'Falta o link valioso.');
+  if (!name) return showErr('createErr', 'Falta o nome do link.');
+  let imageData = null;
+  if (photoFile) {
+    try { imageData = await fileToDataUrl(photoFile); }
+    catch (e) { return showErr('createErr', e.message); }
+  }
   if (!stepCount || stepCount < 1 || stepCount > 20) return showErr('createErr', 'Número de passos tem de ser entre 1 e 20.');
 
   const data = await api('/api/admin/gated-links', {
     method: 'POST',
-    body: JSON.stringify({ targetUrl, label, stepCount })
+    body: JSON.stringify({ targetUrl, label, name, stepCount, imageData })
   });
   if (data.error) return showErr('createErr', data.error);
 
   $('targetUrl').value = '';
   $('label').value = '';
+  $('name').value = '';
+  $('photo').value = '';
   showToast('✅ Link criado');
   loadList();
+}
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 600;
+      const sc = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * sc);
+      c.height = Math.round(img.height * sc);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => reject(new Error('Imagem inválida.'));
+    img.src = url;
+  });
 }
 function showErr(id, msg) { $(id).textContent = msg; $(id).style.display = 'block'; }
 
@@ -255,8 +294,9 @@ function renderItem(item) {
   return `
     <div class="item">
       <div class="item-top">
-        <div>
-          <div class="item-label">${escapeHtml(item.label) || '(sem nota)'}</div>
+        ${item.hasImage ? `<img src="/api/gate/${item.code}/image?v=${item.imageVersion || 0}" alt="" style="width:56px;height:56px;border-radius:8px;object-fit:cover;flex-shrink:0">` : ''}
+        <div style="flex:1">
+          <div class="item-label">${escapeHtml(item.name || item.label) || '(sem nome)'}</div>
           <div class="item-meta">${item.steps.length} passo${item.steps.length === 1 ? '' : 's'} · ${item.clicks || 0} revelado${item.clicks === 1 ? '' : 's'} · código ${item.code}</div>
         </div>
       </div>
@@ -266,6 +306,9 @@ function renderItem(item) {
         <button onclick="copyText('${publicUrl}')">Copiar</button>
       </div>
       <div class="item-actions">
+        <button class="btn btn-ghost btn-sm" onclick="renameLink('${item.code}', ${JSON.stringify(item.name || '').replace(/"/g, '&quot;')})">Mudar nome</button>
+        <button class="btn btn-ghost btn-sm" onclick="changePhoto('${item.code}')">${item.hasImage ? 'Mudar foto' : 'Adicionar foto'}</button>
+        ${item.hasImage ? `<button class="btn btn-ghost btn-sm" onclick="removePhoto('${item.code}')">Tirar foto</button>` : ''}
         <button class="btn btn-danger btn-sm" onclick="deleteLink('${item.code}')">Eliminar</button>
       </div>
       <div class="step-confirm-list">${stepConfirms}</div>
@@ -282,6 +325,32 @@ function toggleSteps(btn) {
 function copyText(t) {
   navigator.clipboard.writeText(t);
   showToast('📋 Copiado');
+}
+
+async function patchLink(code, body) {
+  const data = await api('/api/admin/gated-links/' + code, { method: 'PATCH', body: JSON.stringify(body) });
+  if (data.error) return showToast('❌ ' + data.error);
+  showToast('✅ Atualizado');
+  loadList();
+}
+function renameLink(code, current) {
+  const name = prompt('Novo nome do link:', current || '');
+  if (name === null || !name.trim()) return;
+  patchLink(code, { name: name.trim() });
+}
+function changePhoto(code) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/png,image/jpeg,image/webp,image/gif';
+  inp.onchange = async () => {
+    if (!inp.files[0]) return;
+    try { patchLink(code, { imageData: await fileToDataUrl(inp.files[0]) }); }
+    catch (e) { showToast('❌ ' + e.message); }
+  };
+  inp.click();
+}
+function removePhoto(code) {
+  if (confirm('Tirar a foto deste link?')) patchLink(code, { removeImage: true });
 }
 
 async function deleteLink(code) {
