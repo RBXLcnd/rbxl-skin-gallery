@@ -297,9 +297,20 @@ const gatedLinkSchema = new mongoose.Schema({
     linkvertiseUrl: { type: String, required: true }
   }],
   clicks:    { type: Number, default: 0 }, // quantas vezes o link final foi revelado
+  name:      { type: String, default: '' },    // nome público do link (mostrado no painel do bot)
+  hasImage:  { type: Boolean, default: false },
+  imageVersion: { type: Number, default: 0 },  // muda sempre que a foto muda (cache-bust)
   createdAt: { type: Date, default: Date.now }
 });
 const GatedLink = mongoose.model('GatedLink', gatedLinkSchema);
+
+// Foto de cada link bloqueado (guardada à parte para não pesar nas listas)
+const gatedImageSchema = new mongoose.Schema({
+  code:        { type: String, required: true, unique: true },
+  data:        { type: Buffer, required: true },
+  contentType: { type: String, required: true }
+});
+const GatedImage = mongoose.model('GatedImage', gatedImageSchema);
 
 // Progresso de cada visitante (por sessão) num gated link
 const gatedProgressSchema = new mongoose.Schema({
@@ -1726,44 +1737,116 @@ function buildLinkvertiseUrl(destUrl) {
   return `https://link-to.net/${LINKVERTISE_ID}/${random}/dynamic?r=${encoded}`;
 }
 
-app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
-  const { targetUrl, label } = req.body || {};
-  if (!targetUrl || typeof targetUrl !== 'string' || !targetUrl.trim()) {
-    return res.status(400).json({ error: 'targetUrl em falta' });
-  }
-
-  const stepCount = parseInt(req.body.stepCount, 10);
-  if (!Number.isInteger(stepCount) || stepCount < 1 || stepCount > 20) {
-    return res.status(400).json({ error: 'O número de passos tem de ser entre 1 e 20' });
-  }
-
+// Cria um GatedLink com N passos de Linkvertise gerados automaticamente.
+async function createGatedLinkDoc({ targetUrl, label, name, stepCount }) {
   let code;
   for (let tries = 0; tries < 5; tries++) {
     const candidate = require('crypto').randomBytes(4).toString('hex');
     if (!(await GatedLink.exists({ code: candidate }))) { code = candidate; break; }
   }
-  if (!code) return res.status(500).json({ error: 'Não foi possível gerar código único, tenta novamente' });
+  if (!code) throw new Error('Não foi possível gerar código único, tenta novamente');
 
-  // Gera automaticamente 1 link Linkvertise por passo, com o destino a apontar
-  // para o /confirm desse passo neste site.
-  const cleanSteps = [];
+  const steps = [];
   for (let n = 1; n <= stepCount; n++) {
-    const confirmUrl = `${SITE_URL}/api/gate/${code}/step/${n}/confirm`;
-    cleanSteps.push({ linkvertiseUrl: buildLinkvertiseUrl(confirmUrl) });
+    steps.push({ linkvertiseUrl: buildLinkvertiseUrl(`${SITE_URL}/api/gate/${code}/step/${n}/confirm`) });
   }
-
-  const doc = await GatedLink.create({
+  return GatedLink.create({
     code,
     label: (label || '').trim(),
+    name: (name || '').trim(),
     targetUrl: targetUrl.trim(),
-    steps: cleanSteps
+    steps
   });
-  res.json(doc);
+}
+
+function validStepCount(v) {
+  const n = parseInt(v, 10);
+  return Number.isInteger(n) && n >= 1 && n <= 20 ? n : null;
+}
+
+app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
+  const { targetUrl, label, name } = req.body || {};
+  if (!targetUrl || typeof targetUrl !== 'string' || !targetUrl.trim()) {
+    return res.status(400).json({ error: 'targetUrl em falta' });
+  }
+  const stepCount = validStepCount(req.body.stepCount);
+  if (!stepCount) return res.status(400).json({ error: 'O número de passos tem de ser entre 1 e 20' });
+  try {
+    const doc = await createGatedLinkDoc({ targetUrl, label, name: String(name || '').slice(0, 100), stepCount });
+    if (req.body.imageData) {
+      try { await storeGatedImageFromDataUrl(doc.code, req.body.imageData); }
+      catch (e) { await GatedLink.deleteOne({ code: doc.code }); return res.status(400).json({ error: e.message }); }
+    }
+    res.json(await GatedLink.findOne({ code: doc.code }).lean());
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Editar nome / foto de um link já criado (painel de admin do site)
+app.patch('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
+  const link = await GatedLink.findOne({ code: req.params.code });
+  if (!link) return res.status(404).json({ error: 'Link não encontrado' });
+  const { name, imageData, removeImage } = req.body || {};
+  try {
+    if (typeof name === 'string') { link.name = name.trim().slice(0, 100); await link.save(); }
+    if (removeImage) {
+      await GatedImage.deleteOne({ code: link.code });
+      await GatedLink.updateOne({ code: link.code }, { $set: { hasImage: false }, $inc: { imageVersion: 1 } });
+    }
+    if (imageData) await storeGatedImageFromDataUrl(link.code, imageData);
+    res.json(await GatedLink.findOne({ code: link.code }).lean());
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// ─── API para o bot do Discord (protegida por BOT_API_KEY) ─────
+function botAuth(req, res, next) {
+  const key = process.env.BOT_API_KEY || '';
+  const sent = String(req.headers['x-bot-key'] || '');
+  if (!key || sent.length !== key.length ||
+      !require('crypto').timingSafeEqual(Buffer.from(sent), Buffer.from(key))) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  next();
+}
+
+// Guarda a foto (data URL base64 enviada pelo painel de admin do site).
+async function storeGatedImageFromDataUrl(code, dataUrl) {
+  const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('A foto tem de ser PNG, JPG, WEBP ou GIF');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > 1.5 * 1024 * 1024) throw new Error('A foto é demasiado grande');
+  await GatedImage.findOneAndUpdate({ code }, { code, data: buf, contentType: m[1] }, { upsert: true });
+  await GatedLink.updateOne({ code }, { $set: { hasImage: true }, $inc: { imageVersion: 1 } });
+}
+
+function botView(l) {
+  return {
+    code: l.code, name: l.name || l.label || '', steps: l.steps.length, clicks: l.clicks || 0,
+    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`
+  };
+}
+
+app.get('/api/bot/gated-links', botAuth, async (req, res) => {
+  const items = await GatedLink.find().sort({ createdAt: -1 }).lean();
+  res.json(items.map(botView));
+});
+
+// Foto pública do link (usada pelo painel do Discord)
+app.get('/api/gate/:code/image', async (req, res) => {
+  const img = await GatedImage.findOne({ code: req.params.code }).lean();
+  if (!img) return res.status(404).send('Not found');
+  res.setHeader('Content-Type', img.contentType);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.send(img.data.buffer ? Buffer.from(img.data.buffer) : img.data);
 });
 
 app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   const result = await GatedLink.deleteOne({ code: req.params.code });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
+  await GatedImage.deleteOne({ code: req.params.code });
   res.json({ success: true });
 });
 
