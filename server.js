@@ -329,6 +329,16 @@ gatedProgressSchema.index({ code: 1, pendingStep: 1, pendingIp: 1 });
 gatedProgressSchema.index({ discordId: 1, updatedAt: -1 });
 const GatedProgress = mongoose.model('GatedProgress', gatedProgressSchema);
 
+// Likes dos links bloqueados (1 por conta Discord por link). Só quem completou
+// o link (revealedAt) pode dar like — ver /api/bot/gated-links/:code/like
+const gatedVoteSchema = new mongoose.Schema({
+  code:      { type: String, required: true },
+  discordId: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+gatedVoteSchema.index({ code: 1, discordId: 1 }, { unique: true });
+const GatedVote = mongoose.model('GatedVote', gatedVoteSchema);
+
 // ─── Gate Account (Discord login just for the link-progress profile page) ──
 // Kept separate from PartnerUser on purpose: no profile fields to fill in
 // here, it's just "log in with Discord" to see your link progress,
@@ -1831,7 +1841,51 @@ function botView(l) {
 
 app.get('/api/bot/gated-links', botAuth, async (req, res) => {
   const items = await GatedLink.find().sort({ createdAt: -1 }).lean();
-  res.json(items.map(botView));
+  const agg = await GatedVote.aggregate([{ $group: { _id: '$code', n: { $sum: 1 } } }]);
+  const likes = Object.fromEntries(agg.map(x => [x._id, x.n]));
+  res.json(items.map(l => ({ ...botView(l), likes: likes[l.code] || 0 })));
+});
+
+// Esta conta Discord já completou (e viu o link final) este gated link?
+// Usa o mesmo critério que conta nos "unlocked" (revealedAt).
+async function hasUnlockedGate(code, discordId) {
+  return !!(await GatedProgress.exists({ code, discordId, revealedAt: { $ne: null } }));
+}
+
+const DISCORD_ID_RE = /^\d{15,25}$/;
+
+// Estado de uma pessoa num link: já desbloqueou? já deu like? quantos likes tem?
+app.get('/api/bot/gated-links/:code/me', botAuth, async (req, res) => {
+  const discordId = String(req.query.discordId || '');
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const code = req.params.code;
+  if (!(await GatedLink.exists({ code }))) return res.status(404).json({ error: 'Link não encontrado' });
+  const [unlocked, liked, likes] = await Promise.all([
+    hasUnlockedGate(code, discordId),
+    GatedVote.exists({ code, discordId }),
+    GatedVote.countDocuments({ code })
+  ]);
+  res.json({ unlocked, liked: !!liked, likes });
+});
+
+// Like / retirar like (toggle). Só quem completou o link pode dar like.
+app.post('/api/bot/gated-links/:code/like', botAuth, async (req, res) => {
+  const discordId = String((req.body && req.body.discordId) || '');
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const code = req.params.code;
+  if (!(await GatedLink.exists({ code }))) return res.status(404).json({ error: 'Link não encontrado' });
+
+  const existing = await GatedVote.findOne({ code, discordId });
+  if (existing) {
+    await GatedVote.deleteOne({ _id: existing._id });
+  } else {
+    if (!(await hasUnlockedGate(code, discordId))) {
+      return res.status(403).json({ error: 'not_unlocked' });
+    }
+    try { await GatedVote.create({ code, discordId }); } catch (e) { /* clique duplo: já existe */ }
+  }
+  const likes = await GatedVote.countDocuments({ code });
+  res.json({ liked: !existing, likes });
 });
 
 // Foto pública do link (usada pelo painel do Discord)
@@ -1847,6 +1901,7 @@ app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   const result = await GatedLink.deleteOne({ code: req.params.code });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
   await GatedImage.deleteOne({ code: req.params.code });
+  await GatedVote.deleteMany({ code: req.params.code });
   res.json({ success: true });
 });
 
