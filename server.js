@@ -1951,7 +1951,7 @@ async function storeGatedImageFromDataUrl(code, dataUrl) {
 
 // ─── Eventos: menos passos durante X horas ─────────────────────
 // Um único evento ativo de cada vez. Enquanto durar, cada link pede só uma fração
-// dos passos (metade por defeito, arredondado para cima, mínimo 1).
+// dos passos (percentagem à escolha; arredonda ao mais próximo, mínimo 1).
 const gateEventSchema = new mongoose.Schema({
   key:      { type: String, required: true, unique: true, default: 'main' },
   name:     { type: String, default: 'Event' },
@@ -1975,7 +1975,7 @@ function gateRequiredSteps(link, d) {
   if (d && d.ev) f = Math.min(f, d.ev.factor);
   if (d && d.feat && d.feat.code === link.code) f = Math.min(f, d.feat.factor);
   if (f >= 1) return total;
-  return Math.min(total, Math.max(1, Math.ceil(total * f)));
+  return Math.min(total, Math.max(1, Math.round(total * f))); // arredonda ao mais próximo, mínimo 1
 }
 
 // ─── Link em destaque: 1 link com menos passos, muda de X em X dias ──
