@@ -1949,9 +1949,168 @@ async function storeGatedImageFromDataUrl(code, dataUrl) {
   await GatedLink.updateOne({ code }, { $set: { hasImage: true }, $inc: { imageVersion: 1 } });
 }
 
-function botView(l) {
+// ─── Eventos: menos passos durante X horas ─────────────────────
+// Um único evento ativo de cada vez. Enquanto durar, cada link pede só uma fração
+// dos passos (metade por defeito, arredondado para cima, mínimo 1).
+const gateEventSchema = new mongoose.Schema({
+  key:      { type: String, required: true, unique: true, default: 'main' },
+  name:     { type: String, default: 'Event' },
+  factor:   { type: Number, default: 0.5 },
+  startsAt: { type: Date, default: Date.now },
+  endsAt:   { type: Date, required: true }
+});
+const GateEvent = mongoose.model('GateEvent', gateEventSchema);
+
+async function getActiveGateEvent() {
+  const ev = await GateEvent.findOne({ key: 'main' }).lean();
+  return ev && ev.endsAt > new Date() ? ev : null;
+}
+
+// Passos que este link pede agora (com evento ativo → fração dos passos)
+// d = { ev, feat } (evento ativo e link em destaque). Descontos não se somam:
+// vale o mais forte (menor fração).
+function gateRequiredSteps(link, d) {
+  const total = link.steps.length;
+  let f = 1;
+  if (d && d.ev) f = Math.min(f, d.ev.factor);
+  if (d && d.feat && d.feat.code === link.code) f = Math.min(f, d.feat.factor);
+  if (f >= 1) return total;
+  return Math.min(total, Math.max(1, Math.ceil(total * f)));
+}
+
+// ─── Link em destaque: 1 link com menos passos, muda de X em X dias ──
+const GATE_FEATURED_MODES = ['random', 'best_rated', 'least_unlocked'];
+const gateFeaturedSchema = new mongoose.Schema({
+  key:       { type: String, required: true, unique: true, default: 'main' },
+  enabled:   { type: Boolean, default: false },
+  days:      { type: Number, default: 1 },            // de quantos em quantos dias muda
+  mode:      { type: String, default: 'random' },     // como escolhe o próximo
+  factor:    { type: Number, default: 0.5 },          // fração dos passos no link em destaque
+  code:      { type: String, default: null },         // link em destaque agora
+  startedAt: { type: Date, default: null },
+  endsAt:    { type: Date, default: null }
+});
+const GateFeatured = mongoose.model('GateFeatured', gateFeaturedSchema);
+
+// Escolhe o próximo link (nunca repete o atual, se houver mais do que um)
+async function pickFeaturedCode(mode, currentCode) {
+  const links = await GatedLink.find().select('code clicks').lean();
+  if (!links.length) return null;
+  let pool = links.length > 1 ? links.filter(l => l.code !== currentCode) : links;
+  if (mode === 'best_rated') {
+    const agg = await GatedVote.aggregate([{ $group: { _id: '$code', n: { $sum: 1 } } }]);
+    const likes = Object.fromEntries(agg.map(x => [x._id, x.n]));
+    const top = Math.max(...pool.map(l => likes[l.code] || 0));
+    pool = pool.filter(l => (likes[l.code] || 0) === top);
+  } else if (mode === 'least_unlocked') {
+    const low = Math.min(...pool.map(l => l.clicks || 0));
+    pool = pool.filter(l => (l.clicks || 0) === low);
+  }
+  return pool[Math.floor(Math.random() * pool.length)].code;
+}
+
+// Roda para um link novo (ou força a rotação). Devolve o doc atualizado.
+async function rotateFeatured(force = false) {
+  const cfg = await GateFeatured.findOne({ key: 'main' });
+  if (!cfg || !cfg.enabled) return null;
+  const now = new Date();
+  const linkGone = cfg.code && !(await GatedLink.exists({ code: cfg.code }));
+  const expired = !cfg.code || !cfg.endsAt || cfg.endsAt <= now || linkGone;
+  if (!expired && !force) return cfg;
+  const code = await pickFeaturedCode(cfg.mode, cfg.code);
+  if (!code) return cfg;
+  // atómico: só roda se ninguém rodou entretanto (compara o estado que lemos)
+  const filter = force ? { key: 'main' } : { key: 'main', code: cfg.code, endsAt: cfg.endsAt };
+  const upd = await GateFeatured.findOneAndUpdate(
+    filter,
+    { code, startedAt: now, endsAt: new Date(now.getTime() + cfg.days * 24 * 3600 * 1000) },
+    { new: true }
+  );
+  return upd || (await GateFeatured.findOne({ key: 'main' }));
+}
+
+// Link em destaque ativo agora (roda sozinho quando o prazo acaba)
+async function getFeatured() {
+  const f = await rotateFeatured(false);
+  return f && f.enabled && f.code ? f : null;
+}
+
+async function getGateDiscounts() {
+  const [ev, feat] = await Promise.all([getActiveGateEvent(), getFeatured()]);
+  return { ev, feat };
+}
+
+function featuredView(f) {
+  return f ? { enabled: true, code: f.code, days: f.days, mode: f.mode, factor: f.factor, endsAt: f.endsAt } : { enabled: false };
+}
+
+app.get('/api/bot/gate-featured', botAuth, async (req, res) => {
+  res.json(featuredView(await getFeatured()));
+});
+
+// Liga/configura: days = de quantos em quantos dias muda, mode = como escolhe. Roda logo.
+app.post('/api/bot/gate-featured', botAuth, async (req, res) => {
+  const days = Number(req.body && req.body.days);
+  const mode = String((req.body && req.body.mode) || 'random');
+  if (!(days >= 1 && days <= 90) || !Number.isInteger(days)) return res.status(400).json({ error: 'Days must be a whole number between 1 and 90.' });
+  if (!GATE_FEATURED_MODES.includes(mode)) return res.status(400).json({ error: 'Invalid mode.' });
+  if (!(await GatedLink.exists({}))) return res.status(400).json({ error: 'There are no links yet.' });
+  await GateFeatured.findOneAndUpdate(
+    { key: 'main' },
+    { key: 'main', enabled: true, days, mode },
+    { upsert: true }
+  );
+  const f = await rotateFeatured(true);
+  res.json(featuredView(f && f.enabled ? f : null));
+});
+
+// Escolhe já outro link (sem esperar pelo prazo)
+app.post('/api/bot/gate-featured/rotate', botAuth, async (req, res) => {
+  const cfg = await GateFeatured.findOne({ key: 'main' });
+  if (!cfg || !cfg.enabled) return res.status(400).json({ error: 'not_enabled' });
+  const f = await rotateFeatured(true);
+  res.json(featuredView(f && f.enabled ? f : null));
+});
+
+app.delete('/api/bot/gate-featured', botAuth, async (req, res) => {
+  const r = await GateFeatured.updateOne({ key: 'main' }, { $set: { enabled: false, code: null, endsAt: null } });
+  res.json({ disabled: r.matchedCount > 0 });
+});
+
+function gateEventView(ev) {
+  return ev ? { active: true, name: ev.name, factor: ev.factor, startsAt: ev.startsAt, endsAt: ev.endsAt } : { active: false };
+}
+
+app.get('/api/bot/gate-event', botAuth, async (req, res) => {
+  res.json(gateEventView(await getActiveGateEvent()));
+});
+
+// Começa (ou substitui) um evento: hours = duração, factor = fração dos passos (0.5 = metade)
+app.post('/api/bot/gate-event', botAuth, async (req, res) => {
+  const hours = Number(req.body && req.body.hours);
+  const factor = req.body && req.body.factor != null ? Number(req.body.factor) : 0.5;
+  const name = String((req.body && req.body.name) || 'Event').trim().slice(0, 60) || 'Event';
+  if (!(hours > 0 && hours <= 24 * 30)) return res.status(400).json({ error: 'Hours must be between 0 and 720.' });
+  if (!(factor > 0 && factor < 1)) return res.status(400).json({ error: 'Invalid factor.' });
+  const now = new Date();
+  const ev = await GateEvent.findOneAndUpdate(
+    { key: 'main' },
+    { key: 'main', name, factor, startsAt: now, endsAt: new Date(now.getTime() + hours * 3600 * 1000) },
+    { upsert: true, new: true }
+  ).lean();
+  res.json(gateEventView(ev));
+});
+
+app.delete('/api/bot/gate-event', botAuth, async (req, res) => {
+  const r = await GateEvent.deleteOne({ key: 'main' });
+  res.json({ ended: r.deletedCount > 0 });
+});
+
+function botView(l, d) {
+  const featured = !!(d && d.feat && d.feat.code === l.code);
   return {
-    code: l.code, name: l.name || l.label || '', steps: l.steps.length, clicks: l.clicks || 0,
+    code: l.code, name: l.name || l.label || '', steps: gateRequiredSteps(l, d), fullSteps: l.steps.length, clicks: l.clicks || 0,
+    featured, featuredEndsAt: featured ? d.feat.endsAt : null,
     hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`,
     createdAt: l.createdAt
   };
@@ -1961,7 +2120,33 @@ app.get('/api/bot/gated-links', botAuth, async (req, res) => {
   const items = await GatedLink.find().sort({ createdAt: -1 }).lean();
   const agg = await GatedVote.aggregate([{ $group: { _id: '$code', n: { $sum: 1 } } }]);
   const likes = Object.fromEntries(agg.map(x => [x._id, x.n]));
-  res.json(items.map(l => ({ ...botView(l), likes: likes[l.code] || 0 })));
+  const d = await getGateDiscounts();
+  res.json(items.map(l => ({ ...botView(l, d), likes: likes[l.code] || 0 })));
+});
+
+// Ranking de quem mais links desbloqueou. period: all | week (7 dias) | month (30 dias).
+// Só conta desbloqueios feitos com login Discord (é o que liga o progresso a uma pessoa),
+// 1 por link (vários dispositivos / sessões no mesmo link contam uma vez).
+app.get('/api/bot/gate-top', botAuth, async (req, res) => {
+  const period = ['week', 'month'].includes(req.query.period) ? req.query.period : 'all';
+  const me = String(req.query.discordId || '');
+  const match = { discordId: { $nin: [null, ''] }, revealedAt: { $ne: null } };
+  if (period !== 'all') {
+    match.revealedAt = { $gte: new Date(Date.now() - (period === 'week' ? 7 : 30) * 24 * 3600 * 1000) };
+  }
+  const rows = await GatedProgress.aggregate([
+    { $match: match },
+    { $group: { _id: { discordId: '$discordId', code: '$code' }, at: { $min: '$revealedAt' } } },
+    { $group: { _id: '$_id.discordId', count: { $sum: 1 }, first: { $min: '$at' } } },
+    { $sort: { count: -1, first: 1 } }
+  ]);
+  const top = rows.slice(0, 10).map((r, i) => ({ rank: i + 1, discordId: r._id, count: r.count }));
+  let mine = null;
+  if (DISCORD_ID_RE.test(me)) {
+    const idx = rows.findIndex(r => r._id === me);
+    mine = idx >= 0 ? { rank: idx + 1, count: rows[idx].count } : { rank: null, count: 0 };
+  }
+  res.json({ period, top, mine, totalPeople: rows.length });
 });
 
 // Esta conta Discord já completou (e viu o link final) este gated link?
@@ -2212,12 +2397,17 @@ app.get('/api/gate/:code/status', async (req, res) => {
   const prog = await getOrCreateProgress(req.params.code, sessionId, req);
   // Conta com passe (ilimitado, ou slot já gasto neste link) não precisa de passos
   const covered = await gatePassCovers(prog.discordId, req.params.code);
+  const d = await getGateDiscounts();
+  const ev = d.ev;
+  const required = gateRequiredSteps(link, d); // evento / link em destaque pedem menos passos
   res.json({
     label: link.name || link.label,
-    totalSteps: link.steps.length,
-    completedSteps: covered ? link.steps.length : prog.completedSteps,
-    done: covered || prog.completedSteps >= link.steps.length,
-    revealed: !!prog.revealedAt
+    totalSteps: required,
+    completedSteps: covered ? required : Math.min(prog.completedSteps, required),
+    done: covered || prog.completedSteps >= required,
+    revealed: !!prog.revealedAt,
+    event: ev ? { name: ev.name, endsAt: ev.endsAt, fullSteps: link.steps.length } : null,
+    featured: !!(d.feat && d.feat.code === link.code)
   });
 });
 
@@ -2230,7 +2420,8 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   const sessionId = getSession(req, res);
   const prog = await getOrCreateProgress(req.params.code, sessionId, req);
 
-  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > link.steps.length) {
+  const required = gateRequiredSteps(link, await getGateDiscounts());
+  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > required) {
     return res.redirect('/l/' + req.params.code);
   }
 
@@ -2307,7 +2498,8 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   const sessionId = getSession(req, res);
   const prog = await getOrCreateProgress(req.params.code, sessionId, req);
   const covered = await gatePassCovers(prog.discordId, req.params.code);
-  if (!covered && prog.completedSteps < link.steps.length) {
+  const requiredNow = gateRequiredSteps(link, await getGateDiscounts());
+  if (!covered && prog.completedSteps < requiredNow) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
   if (!prog.revealedAt) {
@@ -2419,16 +2611,18 @@ app.get('/api/gateauth/progress', async (req, res) => {
   const codes = progresses.map(p => p.code);
   const links = await GatedLink.find({ code: { $in: codes } }).lean();
   const linkByCode = Object.fromEntries(links.map(l => [l.code, l]));
+  const d = await getGateDiscounts();
   const out = progresses
     .filter(p => linkByCode[p.code])
     .map(p => {
       const link = linkByCode[p.code];
+      const required = gateRequiredSteps(link, d);
       return {
         code: p.code,
         label: link.name || link.label || '',
-        totalSteps: link.steps.length,
-        completedSteps: p.completedSteps,
-        done: p.completedSteps >= link.steps.length,
+        totalSteps: required,
+        completedSteps: Math.min(p.completedSteps, required),
+        done: p.completedSteps >= required,
         revealed: !!p.revealedAt,
         updatedAt: p.updatedAt
       };
