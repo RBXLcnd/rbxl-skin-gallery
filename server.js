@@ -339,6 +339,123 @@ const gatedVoteSchema = new mongoose.Schema({
 gatedVoteSchema.index({ code: 1, discordId: 1 }, { unique: true });
 const GatedVote = mongoose.model('GatedVote', gatedVoteSchema);
 
+// ─── Gate Pass (pago em Robux) ─────────────────────────────────
+// Quem paga ganha "slots": cada slot desbloqueia 1 link SEM ver ads (a pessoa
+// escolhe qual). O escalão mais alto dá acesso a TODOS os links. Os passes são
+// atribuídos por um admin (comando /grant-pass do bot) depois do pagamento.
+// gamePassId = ID do gamepass na Roblox (compra-se uma vez por conta Roblox).
+const GATE_PASS_TIERS = [
+  { robux: 275,  slots: 1,  gamePassId: 2070248250 },
+  { robux: 500,  slots: 2,  gamePassId: 2071416798 },
+  { robux: 1000, slots: 5,  gamePassId: 2067320508 },
+  { robux: 2500, slots: 15, gamePassId: 2071990455 },
+  { robux: 5000, unlimited: true, gamePassId: 2071862492 }
+];
+const gatePassSchema = new mongoose.Schema({
+  discordId: { type: String, required: true, unique: true },
+  slots:     { type: Number, default: 0 },        // total de links sem ads comprados
+  unlimited: { type: Boolean, default: false },   // true = todos os links
+  usedCodes: [String],                            // links onde já gastou um slot
+  grants: [{
+    robux: Number, slots: Number, unlimited: Boolean, by: String,
+    at: { type: Date, default: Date.now }
+  }]
+});
+const GatePass = mongoose.model('GatePass', gatePassSchema);
+
+function gatePassView(p) {
+  const used = p ? p.usedCodes.length : 0;
+  const unlimited = !!(p && p.unlimited);
+  const slots = p ? p.slots : 0;
+  return {
+    unlimited,
+    slots,
+    used,
+    remaining: unlimited ? null : Math.max(0, slots - used),
+    usedCodes: p ? p.usedCodes : []
+  };
+}
+
+// ── Ligação Discord ↔ Roblox (para validar a compra dos gamepasses) ──
+// A pessoa prova que é dona da conta Roblox pondo um código na descrição do perfil.
+const robloxLinkSchema = new mongoose.Schema({
+  discordId:     { type: String, required: true, unique: true },
+  robloxId:      { type: Number, required: true, unique: true }, // 1 conta Roblox = 1 Discord
+  robloxName:    { type: String, default: '' },
+  claimedPasses: [Number],                                       // gamepasses já creditados
+  linkedAt:      { type: Date, default: Date.now }
+});
+const RobloxLink = mongoose.model('RobloxLink', robloxLinkSchema);
+
+const robloxPendingSchema = new mongoose.Schema({
+  discordId:  { type: String, required: true, unique: true },
+  robloxId:   { type: Number, required: true },
+  robloxName: { type: String, default: '' },
+  code:       { type: String, required: true },
+  expiresAt:  { type: Date, required: true, index: { expireAfterSeconds: 0 } }
+});
+const RobloxPending = mongoose.model('RobloxPending', robloxPendingSchema);
+
+async function robloxFetch(url, opts = {}) {
+  if (typeof fetch !== 'function') throw new Error('Node 18+ é necessário para falar com a Roblox');
+  return fetch(url, { ...opts, signal: AbortSignal.timeout(8000) });
+}
+
+// true / false / 'private' (inventário escondido) / 'error'
+async function robloxOwnsGamePass(robloxId, gamePassId) {
+  try {
+    const r = await robloxFetch(`https://inventory.roblox.com/v1/users/${robloxId}/items/GamePass/${gamePassId}`);
+    if (r.status === 403) return 'private';
+    if (!r.ok) return 'error';
+    const j = await r.json();
+    return Array.isArray(j.data) && j.data.length > 0;
+  } catch (e) {
+    return 'error';
+  }
+}
+
+// Dá os slots (ou o acesso a tudo) de um escalão a um discord
+async function creditGateTier(discordId, tier, by) {
+  const update = {
+    $setOnInsert: { discordId },
+    $push: { grants: { robux: tier.robux, slots: tier.slots || 0, unlimited: !!tier.unlimited, by: String(by || ''), at: new Date() } }
+  };
+  if (tier.unlimited) update.$set = { unlimited: true };
+  else update.$inc = { slots: tier.slots };
+  return GatePass.findOneAndUpdate({ discordId }, update, { upsert: true, new: true });
+}
+
+// Vê que gamepasses a conta Roblox ligada tem e credita os que ainda não foram creditados.
+// Cada gamepass só conta uma vez por conta Roblox.
+async function syncRobloxPasses(discordId) {
+  const link = await RobloxLink.findOne({ discordId });
+  if (!link) return { linked: false, credited: [], private: false, error: false };
+  const credited = [];
+  let isPrivate = false, hadError = false;
+  for (const t of GATE_PASS_TIERS) {
+    if (!t.gamePassId || link.claimedPasses.includes(t.gamePassId)) continue;
+    const owns = await robloxOwnsGamePass(link.robloxId, t.gamePassId);
+    if (owns === 'private') { isPrivate = true; break; }
+    if (owns === 'error') { hadError = true; continue; }
+    if (owns === true) {
+      // reclama de forma atómica: se dois pedidos correrem juntos, só um credita
+      const won = await RobloxLink.findOneAndUpdate(
+        { _id: link._id, claimedPasses: { $ne: t.gamePassId } },
+        { $addToSet: { claimedPasses: t.gamePassId } }
+      );
+      if (won) { await creditGateTier(discordId, t, 'roblox'); credited.push(t.robux); }
+    }
+  }
+  return { linked: true, robloxName: link.robloxName, credited, private: isPrivate, error: hadError };
+}
+
+// Este discord tem acesso sem ads a este link? (passe ilimitado, ou slot já gasto nele)
+async function gatePassCovers(discordId, code) {
+  if (!discordId) return false;
+  const p = await GatePass.findOne({ discordId }).lean();
+  return !!(p && (p.unlimited || (p.usedCodes || []).includes(code)));
+}
+
 // ─── Gate Account (Discord login just for the link-progress profile page) ──
 // Kept separate from PartnerUser on purpose: no profile fields to fill in
 // here, it's just "log in with Discord" to see your link progress,
@@ -1889,6 +2006,159 @@ app.post('/api/bot/gated-links/:code/like', botAuth, async (req, res) => {
   res.json({ liked: !existing, likes });
 });
 
+// ── Gate Pass: endpoints do bot ─────────────────────────────────
+// Estado do passe de uma pessoa (+ tabela de preços)
+app.get('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
+  const discordId = String(req.params.discordId);
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const [p, link] = await Promise.all([GatePass.findOne({ discordId }).lean(), RobloxLink.findOne({ discordId }).lean()]);
+  res.json({ ...gatePassView(p), tiers: GATE_PASS_TIERS, robloxName: link ? link.robloxName : null });
+});
+
+// Verifica as compras na Roblox e credita o que for novo
+app.post('/api/bot/gate-pass/sync', botAuth, async (req, res) => {
+  const discordId = String((req.body && req.body.discordId) || '');
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const sync = await syncRobloxPasses(discordId);
+  const p = await GatePass.findOne({ discordId }).lean();
+  res.json({ ...gatePassView(p), tiers: GATE_PASS_TIERS, sync });
+});
+
+// 1.º passo: a pessoa diz o nome Roblox → devolvemos um código para pôr na descrição do perfil
+app.post('/api/bot/roblox/start', botAuth, async (req, res) => {
+  const discordId = String((req.body && req.body.discordId) || '');
+  const username = String((req.body && req.body.username) || '').trim();
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return res.status(400).json({ error: 'Invalid Roblox username.' });
+  if (await RobloxLink.exists({ discordId })) return res.status(409).json({ error: 'already_linked' });
+  try {
+    const r = await robloxFetch('https://users.roblox.com/v1/usernames/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usernames: [username], excludeBannedUsers: true })
+    });
+    if (!r.ok) return res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
+    const u = ((await r.json()).data || [])[0];
+    if (!u) return res.status(404).json({ error: 'Roblox user not found.' });
+    if (await RobloxLink.exists({ robloxId: u.id })) return res.status(409).json({ error: 'roblox_taken' });
+    const code = 'LINK-' + require('crypto').randomBytes(4).toString('hex').toUpperCase();
+    await RobloxPending.findOneAndUpdate(
+      { discordId },
+      { discordId, robloxId: u.id, robloxName: u.name, code, expiresAt: new Date(Date.now() + 15 * 60 * 1000) },
+      { upsert: true }
+    );
+    res.json({ robloxName: u.name, code, expiresInMinutes: 15 });
+  } catch (e) {
+    res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
+  }
+});
+
+// 2.º passo: confirma que o código está na descrição e liga as contas
+app.post('/api/bot/roblox/verify', botAuth, async (req, res) => {
+  const discordId = String((req.body && req.body.discordId) || '');
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const pending = await RobloxPending.findOne({ discordId });
+  if (!pending) return res.status(404).json({ error: 'no_pending' });
+  try {
+    const r = await robloxFetch(`https://users.roblox.com/v1/users/${pending.robloxId}`);
+    if (!r.ok) return res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
+    const desc = String((await r.json()).description || '');
+    if (!desc.includes(pending.code)) return res.status(400).json({ error: 'code_not_found', code: pending.code, robloxName: pending.robloxName });
+    try {
+      await RobloxLink.create({ discordId, robloxId: pending.robloxId, robloxName: pending.robloxName });
+    } catch (e) {
+      return res.status(409).json({ error: 'roblox_taken' }); // alguém ligou esta conta entretanto
+    }
+    await RobloxPending.deleteOne({ _id: pending._id });
+    const sync = await syncRobloxPasses(discordId);
+    const p = await GatePass.findOne({ discordId }).lean();
+    res.json({ robloxName: pending.robloxName, ...gatePassView(p), tiers: GATE_PASS_TIERS, sync });
+  } catch (e) {
+    res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
+  }
+});
+
+// Admin atribui um passe depois de receber o pagamento. robux tem de ser um escalão exato.
+// Compras somam-se (2 × 275 = 2 slots); o escalão de 5000 dá acesso a tudo.
+app.post('/api/bot/gate-pass/grant', botAuth, async (req, res) => {
+  const { discordId, robux, by } = req.body || {};
+  if (!DISCORD_ID_RE.test(String(discordId || ''))) return res.status(400).json({ error: 'discordId inválido' });
+  const tier = GATE_PASS_TIERS.find(t => t.robux === Number(robux));
+  if (!tier) return res.status(400).json({ error: 'Escalão inválido', tiers: GATE_PASS_TIERS });
+  const p = await creditGateTier(String(discordId), tier, by);
+  res.json({ ...gatePassView(p), tiers: GATE_PASS_TIERS });
+});
+
+// Remove o passe todo (engano / reembolso)
+app.delete('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
+  const discordId = String(req.params.discordId);
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const r = await GatePass.deleteOne({ discordId });
+  res.json({ removed: r.deletedCount > 0 });
+});
+
+// Marca o link como desbloqueado para esta conta (conta nos "unlocked" e permite likes)
+async function revealForPass(link, discordId) {
+  const sessionId = 'pass:' + discordId;
+  let prog = await GatedProgress.findOne({ code: link.code, sessionId });
+  if (!prog) {
+    try {
+      prog = await GatedProgress.create({ code: link.code, sessionId, discordId, completedSteps: link.steps.length });
+    } catch (e) {
+      prog = await GatedProgress.findOne({ code: link.code, sessionId });
+    }
+  }
+  if (prog && !prog.revealedAt) {
+    prog.revealedAt = new Date();
+    prog.completedSteps = link.steps.length;
+    prog.discordId = discordId;
+    await prog.save();
+    await GatedLink.updateOne({ code: link.code }, { $inc: { clicks: 1 } });
+  }
+}
+
+// Desbloquear sem ads com o passe. Gasta 1 slot (não gasta se já estava desbloqueado
+// ou se o passe é ilimitado). Devolve o link final.
+app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) => {
+  const discordId = String((req.body && req.body.discordId) || '');
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
+  const code = req.params.code;
+  const link = await GatedLink.findOne({ code });
+  if (!link) return res.status(404).json({ error: 'Link não encontrado' });
+
+  // Já completou este link (com ads ou com passe): devolve de graça
+  if (await hasUnlockedGate(code, discordId)) {
+    const p = await GatePass.findOne({ discordId }).lean();
+    return res.json({ targetUrl: link.targetUrl, spent: false, ...gatePassView(p) });
+  }
+
+  let pass = await GatePass.findOne({ discordId });
+  let spent = false;
+  if (!(pass && (pass.unlimited || pass.usedCodes.includes(code)))) {
+    // gasta 1 slot de forma atómica (sem passar do limite com cliques em paralelo)
+    const spendSlot = () => GatePass.findOneAndUpdate(
+      { discordId, usedCodes: { $ne: code }, $expr: { $lt: [{ $size: '$usedCodes' }, '$slots'] } },
+      { $addToSet: { usedCodes: code } },
+      { new: true }
+    );
+    pass = await spendSlot();
+    if (!pass) {
+      // Sem slots: talvez tenha acabado de comprar um gamepass → verifica na Roblox e tenta outra vez
+      await syncRobloxPasses(discordId);
+      const cur2 = await GatePass.findOne({ discordId });
+      pass = (cur2 && cur2.unlimited) ? cur2 : await spendSlot();
+    }
+    if (!pass) {
+      const cur = await GatePass.findOne({ discordId }).lean();
+      return res.status(403).json({ error: 'no_slots', ...gatePassView(cur), tiers: GATE_PASS_TIERS });
+    }
+    spent = !pass.unlimited;
+  }
+
+  await revealForPass(link, discordId);
+  res.json({ targetUrl: link.targetUrl, spent, ...gatePassView(pass) });
+});
+
 // Foto pública do link (usada pelo painel do Discord)
 app.get('/api/gate/:code/image', async (req, res) => {
   const img = await GatedImage.findOne({ code: req.params.code }).lean();
@@ -1903,6 +2173,7 @@ app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
   await GatedImage.deleteOne({ code: req.params.code });
   await GatedVote.deleteMany({ code: req.params.code });
+  await GatePass.updateMany({}, { $pull: { usedCodes: req.params.code } }); // devolve o slot
   res.json({ success: true });
 });
 
@@ -1939,11 +2210,13 @@ app.get('/api/gate/:code/status', async (req, res) => {
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const sessionId = getSession(req, res);
   const prog = await getOrCreateProgress(req.params.code, sessionId, req);
+  // Conta com passe (ilimitado, ou slot já gasto neste link) não precisa de passos
+  const covered = await gatePassCovers(prog.discordId, req.params.code);
   res.json({
     label: link.name || link.label,
     totalSteps: link.steps.length,
-    completedSteps: prog.completedSteps,
-    done: prog.completedSteps >= link.steps.length,
+    completedSteps: covered ? link.steps.length : prog.completedSteps,
+    done: covered || prog.completedSteps >= link.steps.length,
     revealed: !!prog.revealedAt
   });
 });
@@ -2033,7 +2306,8 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const sessionId = getSession(req, res);
   const prog = await getOrCreateProgress(req.params.code, sessionId, req);
-  if (prog.completedSteps < link.steps.length) {
+  const covered = await gatePassCovers(prog.discordId, req.params.code);
+  if (!covered && prog.completedSteps < link.steps.length) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
   if (!prog.revealedAt) {
