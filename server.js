@@ -1835,7 +1835,8 @@ async function storeGatedImageFromDataUrl(code, dataUrl) {
 function botView(l) {
   return {
     code: l.code, name: l.name || l.label || '', steps: l.steps.length, clicks: l.clicks || 0,
-    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`
+    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`,
+    createdAt: l.createdAt
   };
 }
 
