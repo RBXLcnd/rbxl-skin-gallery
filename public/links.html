@@ -131,6 +131,21 @@
     </div>
   </div>
   <div id="lvStats"></div>
+
+  <div class="top-bar" style="margin-top:36px">
+    <div>
+      <h1 style="font-size:19px">Unlocks por pessoa</h1>
+      <div class="sub">Quantos e quais links cada pessoa já desbloqueou</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="field" style="margin-bottom:0">
+      <label>Procurar por nome Discord ou ID (Enter com um ID abre logo a pessoa)</label>
+      <input class="input" id="unlockSearch" placeholder="ex: joao#0 ou 123456789012345678" autocomplete="off">
+    </div>
+  </div>
+  <div id="unlockDetail"></div>
+  <div id="unlockPeople"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -169,6 +184,7 @@ async function checkAuth() {
     $('app').style.display = 'block';
     loadList();
     loadLvStats();
+    loadUnlockPeople('');
   }
 }
 
@@ -360,6 +376,70 @@ async function deleteLink(code) {
   showToast('🗑️ Eliminado');
   loadList();
 }
+
+// ── Unlocks por pessoa ────────────────────────────────
+function fmtDate(d) {
+  try { return new Date(d).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }); }
+  catch { return ''; }
+}
+
+async function loadUnlockPeople(q) {
+  const wrap = $('unlockPeople');
+  const data = await api('/api/admin/gate-unlocks' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  if (data.error) { wrap.innerHTML = `<div class="empty">${escapeHtml(data.error)}</div>`; return; }
+  if (!data.people || data.people.length === 0) {
+    wrap.innerHTML = '<div class="empty">' + (q ? 'Ninguém encontrado.' : 'Ainda ninguém desbloqueou links com login Discord.') + '</div>';
+    return;
+  }
+  const rows = data.people.map(p => `
+    <div class="item" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;cursor:pointer" onclick="loadUnlockDetail('${p.discordId}')">
+      <span>${escapeHtml(p.discordTag || 'Sem nome')} <span style="color:var(--hint);font-size:12px">(${p.discordId})</span>
+        <span style="display:block;color:var(--muted);font-size:12px;margin-top:2px">último: ${escapeHtml(fmtDate(p.last))}</span></span>
+      <span style="font-weight:700">${p.count} / ${data.totalLinks}</span>
+    </div>`).join('');
+  wrap.innerHTML = `<div class="item-meta" style="margin-bottom:10px">${data.totalPeople} pessoa${data.totalPeople === 1 ? '' : 's'} com pelo menos 1 link desbloqueado${data.people.length < data.totalPeople && !q ? ' (a mostrar as primeiras ' + data.people.length + ')' : ''}</div>` + rows;
+}
+
+async function loadUnlockDetail(discordId) {
+  const box = $('unlockDetail');
+  box.innerHTML = '<div class="empty">A carregar…</div>';
+  const d = await api('/api/admin/gate-unlocks/' + encodeURIComponent(discordId));
+  if (d.error) { box.innerHTML = `<div class="empty">${escapeHtml(d.error)}</div>`; return; }
+  const passLine = d.pass.unlimited
+    ? '♾️ Passe ilimitado'
+    : (d.pass.slots ? `💎 Passe: ${d.pass.used}/${d.pass.slots} links sem ads usados` : 'Sem passe');
+  const rows = d.unlocked.length
+    ? d.unlocked.map(u => `
+      <div class="item" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;margin-bottom:8px">
+        <span>${escapeHtml(u.name)} <span style="color:var(--hint);font-size:12px">(${escapeHtml(u.code)})</span></span>
+        <span style="color:var(--muted);font-size:12px;text-align:right">${u.via === 'pass' ? '💎 passe' : '📺 anúncios'} · ${escapeHtml(fmtDate(u.at))}</span>
+      </div>`).join('')
+    : '<div class="empty">Esta pessoa ainda não desbloqueou nenhum link.</div>';
+  box.innerHTML = `
+    <div class="card">
+      <div class="item-top">
+        <div>
+          <div class="item-label">${escapeHtml(d.discordTag || 'Sem nome')} <span style="color:var(--hint);font-size:12px;font-weight:400">(${d.discordId})</span></div>
+          <div class="item-meta">${passLine}${d.robloxName ? ' · Roblox: ' + escapeHtml(d.robloxName) : ''}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="$('unlockDetail').innerHTML=''">fechar</button>
+      </div>
+      <div style="font-weight:700;font-size:20px;margin:6px 0 14px">${d.count} <span style="color:var(--muted);font-size:14px;font-weight:500">de ${d.totalLinks} link${d.totalLinks === 1 ? '' : 's'} desbloqueado${d.count === 1 ? '' : 's'}</span></div>
+      ${rows}
+    </div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+let unlockSearchTimer = null;
+$('unlockSearch').addEventListener('input', e => {
+  clearTimeout(unlockSearchTimer);
+  unlockSearchTimer = setTimeout(() => loadUnlockPeople(e.target.value.trim()), 300);
+});
+$('unlockSearch').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const v = e.target.value.trim();
+  if (/^\d{15,25}$/.test(v)) loadUnlockDetail(v);
+});
 
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
