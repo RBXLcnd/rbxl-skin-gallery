@@ -324,137 +324,35 @@ const gatedProgressSchema = new mongoose.Schema({
   revealedAt:    { type: Date, default: null },
   updatedAt:     { type: Date, default: Date.now }
 });
-gatedProgressSchema.index({ code: 1, sessionId: 1 }, { unique: true });
+// Um progresso por (link, conta Discord). Só se aplica a documentos com discordId.
+gatedProgressSchema.index({ code: 1, discordId: 1 }, { unique: true, partialFilterExpression: { discordId: { $type: 'string' } } });
+gatedProgressSchema.index({ sessionId: 1 });
 gatedProgressSchema.index({ code: 1, pendingStep: 1, pendingIp: 1 });
 gatedProgressSchema.index({ discordId: 1, updatedAt: -1 });
 const GatedProgress = mongoose.model('GatedProgress', gatedProgressSchema);
 
-// Likes dos links bloqueados (1 por conta Discord por link). Só quem completou
-// o link (revealedAt) pode dar like — ver /api/bot/gated-links/:code/like
-const gatedVoteSchema = new mongoose.Schema({
-  code:      { type: String, required: true },
-  discordId: { type: String, required: true },
-  createdAt: { type: Date, default: Date.now }
-});
-gatedVoteSchema.index({ code: 1, discordId: 1 }, { unique: true });
-const GatedVote = mongoose.model('GatedVote', gatedVoteSchema);
-
-// ─── Gate Pass (pago em Robux) ─────────────────────────────────
-// Quem paga ganha "slots": cada slot desbloqueia 1 link SEM ver ads (a pessoa
-// escolhe qual). O escalão mais alto dá acesso a TODOS os links. Os passes são
-// atribuídos por um admin (comando /grant-pass do bot) depois do pagamento.
-// gamePassId = ID do gamepass na Roblox (compra-se uma vez por conta Roblox).
-const GATE_PASS_TIERS = [
-  { robux: 275,  slots: 1,  gamePassId: 2070248250 },
-  { robux: 500,  slots: 2,  gamePassId: 2071416798 },
-  { robux: 1000, slots: 5,  gamePassId: 2067320508 },
-  { robux: 2500, slots: 15, gamePassId: 2071990455 },
-  { robux: 5000, unlimited: true, gamePassId: 2071862492 }
-];
-const gatePassSchema = new mongoose.Schema({
-  discordId: { type: String, required: true, unique: true },
-  slots:     { type: Number, default: 0 },        // total de links sem ads comprados
-  unlimited: { type: Boolean, default: false },   // true = todos os links
-  usedCodes: [String],                            // links onde já gastou um slot
-  grants: [{
-    robux: Number, slots: Number, unlimited: Boolean, by: String,
-    at: { type: Date, default: Date.now }
-  }]
-});
-const GatePass = mongoose.model('GatePass', gatePassSchema);
-
-function gatePassView(p) {
-  const used = p ? p.usedCodes.length : 0;
-  const unlimited = !!(p && p.unlimited);
-  const slots = p ? p.slots : 0;
-  return {
-    unlimited,
-    slots,
-    used,
-    remaining: unlimited ? null : Math.max(0, slots - used),
-    usedCodes: p ? p.usedCodes : []
-  };
-}
-
-// ── Ligação Discord ↔ Roblox (para validar a compra dos gamepasses) ──
-// A pessoa prova que é dona da conta Roblox pondo um código na descrição do perfil.
-const robloxLinkSchema = new mongoose.Schema({
-  discordId:     { type: String, required: true, unique: true },
-  robloxId:      { type: Number, required: true, unique: true }, // 1 conta Roblox = 1 Discord
-  robloxName:    { type: String, default: '' },
-  claimedPasses: [Number],                                       // gamepasses já creditados
-  linkedAt:      { type: Date, default: Date.now }
-});
-const RobloxLink = mongoose.model('RobloxLink', robloxLinkSchema);
-
-const robloxPendingSchema = new mongoose.Schema({
-  discordId:  { type: String, required: true, unique: true },
-  robloxId:   { type: Number, required: true },
-  robloxName: { type: String, default: '' },
-  code:       { type: String, required: true },
-  expiresAt:  { type: Date, required: true, index: { expireAfterSeconds: 0 } }
-});
-const RobloxPending = mongoose.model('RobloxPending', robloxPendingSchema);
-
-async function robloxFetch(url, opts = {}) {
-  if (typeof fetch !== 'function') throw new Error('Node 18+ é necessário para falar com a Roblox');
-  return fetch(url, { ...opts, signal: AbortSignal.timeout(8000) });
-}
-
-// true / false / 'private' (inventário escondido) / 'error'
-async function robloxOwnsGamePass(robloxId, gamePassId) {
+// Migração única no arranque: junta duplicados (mesma conta + mesmo link) e
+// sincroniza os índices (remove o antigo índice único code+sessionId).
+async function migrateGatedProgress() {
   try {
-    const r = await robloxFetch(`https://inventory.roblox.com/v1/users/${robloxId}/items/GamePass/${gamePassId}`);
-    if (r.status === 403) return 'private';
-    if (!r.ok) return 'error';
-    const j = await r.json();
-    return Array.isArray(j.data) && j.data.length > 0;
-  } catch (e) {
-    return 'error';
-  }
-}
-
-// Dá os slots (ou o acesso a tudo) de um escalão a um discord
-async function creditGateTier(discordId, tier, by) {
-  const update = {
-    $setOnInsert: { discordId },
-    $push: { grants: { robux: tier.robux, slots: tier.slots || 0, unlimited: !!tier.unlimited, by: String(by || ''), at: new Date() } }
-  };
-  if (tier.unlimited) update.$set = { unlimited: true };
-  else update.$inc = { slots: tier.slots };
-  return GatePass.findOneAndUpdate({ discordId }, update, { upsert: true, new: true });
-}
-
-// Vê que gamepasses a conta Roblox ligada tem e credita os que ainda não foram creditados.
-// Cada gamepass só conta uma vez por conta Roblox.
-async function syncRobloxPasses(discordId) {
-  const link = await RobloxLink.findOne({ discordId });
-  if (!link) return { linked: false, credited: [], private: false, error: false };
-  const credited = [];
-  let isPrivate = false, hadError = false;
-  for (const t of GATE_PASS_TIERS) {
-    if (!t.gamePassId || link.claimedPasses.includes(t.gamePassId)) continue;
-    const owns = await robloxOwnsGamePass(link.robloxId, t.gamePassId);
-    if (owns === 'private') { isPrivate = true; break; }
-    if (owns === 'error') { hadError = true; continue; }
-    if (owns === true) {
-      // reclama de forma atómica: se dois pedidos correrem juntos, só um credita
-      const won = await RobloxLink.findOneAndUpdate(
-        { _id: link._id, claimedPasses: { $ne: t.gamePassId } },
-        { $addToSet: { claimedPasses: t.gamePassId } }
-      );
-      if (won) { await creditGateTier(discordId, t, 'roblox'); credited.push(t.robux); }
+    const dups = await GatedProgress.aggregate([
+      { $match: { discordId: { $ne: null } } },
+      { $group: { _id: { code: '$code', discordId: '$discordId' }, docs: { $push: { id: '$_id', c: '$completedSteps', r: '$revealedAt' } }, n: { $sum: 1 } } },
+      { $match: { n: { $gt: 1 } } }
+    ]);
+    for (const g of dups) {
+      const best = g.docs.reduce((a, b) => (b.c > a.c ? b : a));
+      const revealedAt = g.docs.map(d => d.r).filter(Boolean).sort((a, b) => a - b)[0] || null;
+      await GatedProgress.updateOne({ _id: best.id }, { $set: { revealedAt } });
+      await GatedProgress.deleteMany({ _id: { $in: g.docs.map(d => d.id).filter(id => String(id) !== String(best.id)) } });
     }
+    await GatedProgress.syncIndexes();
+  } catch (e) {
+    console.error('Gated progress migration error:', e.message);
   }
-  return { linked: true, robloxName: link.robloxName, credited, private: isPrivate, error: hadError };
 }
-
-// Este discord tem acesso sem ads a este link? (passe ilimitado, ou slot já gasto nele)
-async function gatePassCovers(discordId, code) {
-  if (!discordId) return false;
-  const p = await GatePass.findOne({ discordId }).lean();
-  return !!(p && (p.unlimited || (p.usedCodes || []).includes(code)));
-}
+if (mongoose.connection.readyState === 1) migrateGatedProgress();
+else mongoose.connection.once('open', migrateGatedProgress);
 
 // ─── Gate Account (Discord login just for the link-progress profile page) ──
 // Kept separate from PartnerUser on purpose: no profile fields to fill in
@@ -1949,400 +1847,16 @@ async function storeGatedImageFromDataUrl(code, dataUrl) {
   await GatedLink.updateOne({ code }, { $set: { hasImage: true }, $inc: { imageVersion: 1 } });
 }
 
-// ─── Eventos: menos passos durante X horas ─────────────────────
-// Um único evento ativo de cada vez. Enquanto durar, cada link pede só uma fração
-// dos passos (percentagem à escolha; arredonda ao mais próximo, mínimo 1).
-const gateEventSchema = new mongoose.Schema({
-  key:      { type: String, required: true, unique: true, default: 'main' },
-  name:     { type: String, default: 'Event' },
-  factor:   { type: Number, default: 0.5 },
-  startsAt: { type: Date, default: Date.now },
-  endsAt:   { type: Date, required: true }
-});
-const GateEvent = mongoose.model('GateEvent', gateEventSchema);
-
-async function getActiveGateEvent() {
-  const ev = await GateEvent.findOne({ key: 'main' }).lean();
-  return ev && ev.endsAt > new Date() ? ev : null;
-}
-
-// Passos que este link pede agora (com evento ativo → fração dos passos)
-// d = { ev, feat } (evento ativo e link em destaque). Descontos não se somam:
-// vale o mais forte (menor fração).
-function gateRequiredSteps(link, d) {
-  const total = link.steps.length;
-  let f = 1;
-  if (d && d.ev) f = Math.min(f, d.ev.factor);
-  if (d && d.feat && d.feat.code === link.code) f = Math.min(f, d.feat.factor);
-  if (f >= 1) return total;
-  return Math.min(total, Math.max(1, Math.round(total * f))); // arredonda ao mais próximo, mínimo 1
-}
-
-// ─── Link em destaque: 1 link com menos passos, muda de X em X dias ──
-const GATE_FEATURED_MODES = ['random', 'best_rated', 'least_unlocked'];
-const gateFeaturedSchema = new mongoose.Schema({
-  key:       { type: String, required: true, unique: true, default: 'main' },
-  enabled:   { type: Boolean, default: false },
-  days:      { type: Number, default: 1 },            // de quantos em quantos dias muda
-  mode:      { type: String, default: 'random' },     // como escolhe o próximo
-  factor:    { type: Number, default: 0.5 },          // fração dos passos no link em destaque
-  code:      { type: String, default: null },         // link em destaque agora
-  startedAt: { type: Date, default: null },
-  endsAt:    { type: Date, default: null }
-});
-const GateFeatured = mongoose.model('GateFeatured', gateFeaturedSchema);
-
-// Escolhe o próximo link (nunca repete o atual, se houver mais do que um)
-async function pickFeaturedCode(mode, currentCode) {
-  const links = await GatedLink.find().select('code clicks').lean();
-  if (!links.length) return null;
-  let pool = links.length > 1 ? links.filter(l => l.code !== currentCode) : links;
-  if (mode === 'best_rated') {
-    const agg = await GatedVote.aggregate([{ $group: { _id: '$code', n: { $sum: 1 } } }]);
-    const likes = Object.fromEntries(agg.map(x => [x._id, x.n]));
-    const top = Math.max(...pool.map(l => likes[l.code] || 0));
-    pool = pool.filter(l => (likes[l.code] || 0) === top);
-  } else if (mode === 'least_unlocked') {
-    const low = Math.min(...pool.map(l => l.clicks || 0));
-    pool = pool.filter(l => (l.clicks || 0) === low);
-  }
-  return pool[Math.floor(Math.random() * pool.length)].code;
-}
-
-// Roda para um link novo (ou força a rotação). Devolve o doc atualizado.
-async function rotateFeatured(force = false) {
-  const cfg = await GateFeatured.findOne({ key: 'main' });
-  if (!cfg || !cfg.enabled) return null;
-  const now = new Date();
-  const linkGone = cfg.code && !(await GatedLink.exists({ code: cfg.code }));
-  const expired = !cfg.code || !cfg.endsAt || cfg.endsAt <= now || linkGone;
-  if (!expired && !force) return cfg;
-  const code = await pickFeaturedCode(cfg.mode, cfg.code);
-  if (!code) return cfg;
-  // atómico: só roda se ninguém rodou entretanto (compara o estado que lemos)
-  const filter = force ? { key: 'main' } : { key: 'main', code: cfg.code, endsAt: cfg.endsAt };
-  const upd = await GateFeatured.findOneAndUpdate(
-    filter,
-    { code, startedAt: now, endsAt: new Date(now.getTime() + cfg.days * 24 * 3600 * 1000) },
-    { new: true }
-  );
-  return upd || (await GateFeatured.findOne({ key: 'main' }));
-}
-
-// Link em destaque ativo agora (roda sozinho quando o prazo acaba)
-async function getFeatured() {
-  const f = await rotateFeatured(false);
-  return f && f.enabled && f.code ? f : null;
-}
-
-async function getGateDiscounts() {
-  const [ev, feat] = await Promise.all([getActiveGateEvent(), getFeatured()]);
-  return { ev, feat };
-}
-
-function featuredView(f) {
-  return f ? { enabled: true, code: f.code, days: f.days, mode: f.mode, factor: f.factor, endsAt: f.endsAt } : { enabled: false };
-}
-
-app.get('/api/bot/gate-featured', botAuth, async (req, res) => {
-  res.json(featuredView(await getFeatured()));
-});
-
-// Liga/configura: days = de quantos em quantos dias muda, mode = como escolhe. Roda logo.
-app.post('/api/bot/gate-featured', botAuth, async (req, res) => {
-  const days = Number(req.body && req.body.days);
-  const mode = String((req.body && req.body.mode) || 'random');
-  if (!(days >= 1 && days <= 90) || !Number.isInteger(days)) return res.status(400).json({ error: 'Days must be a whole number between 1 and 90.' });
-  if (!GATE_FEATURED_MODES.includes(mode)) return res.status(400).json({ error: 'Invalid mode.' });
-  if (!(await GatedLink.exists({}))) return res.status(400).json({ error: 'There are no links yet.' });
-  await GateFeatured.findOneAndUpdate(
-    { key: 'main' },
-    { key: 'main', enabled: true, days, mode },
-    { upsert: true }
-  );
-  const f = await rotateFeatured(true);
-  res.json(featuredView(f && f.enabled ? f : null));
-});
-
-// Escolhe já outro link (sem esperar pelo prazo)
-app.post('/api/bot/gate-featured/rotate', botAuth, async (req, res) => {
-  const cfg = await GateFeatured.findOne({ key: 'main' });
-  if (!cfg || !cfg.enabled) return res.status(400).json({ error: 'not_enabled' });
-  const f = await rotateFeatured(true);
-  res.json(featuredView(f && f.enabled ? f : null));
-});
-
-app.delete('/api/bot/gate-featured', botAuth, async (req, res) => {
-  const r = await GateFeatured.updateOne({ key: 'main' }, { $set: { enabled: false, code: null, endsAt: null } });
-  res.json({ disabled: r.matchedCount > 0 });
-});
-
-function gateEventView(ev) {
-  return ev ? { active: true, name: ev.name, factor: ev.factor, startsAt: ev.startsAt, endsAt: ev.endsAt } : { active: false };
-}
-
-app.get('/api/bot/gate-event', botAuth, async (req, res) => {
-  res.json(gateEventView(await getActiveGateEvent()));
-});
-
-// Começa (ou substitui) um evento: hours = duração, factor = fração dos passos (0.5 = metade)
-app.post('/api/bot/gate-event', botAuth, async (req, res) => {
-  const hours = Number(req.body && req.body.hours);
-  const factor = req.body && req.body.factor != null ? Number(req.body.factor) : 0.5;
-  const name = String((req.body && req.body.name) || 'Event').trim().slice(0, 60) || 'Event';
-  if (!(hours > 0 && hours <= 24 * 30)) return res.status(400).json({ error: 'Hours must be between 0 and 720.' });
-  if (!(factor > 0 && factor < 1)) return res.status(400).json({ error: 'Invalid factor.' });
-  const now = new Date();
-  const ev = await GateEvent.findOneAndUpdate(
-    { key: 'main' },
-    { key: 'main', name, factor, startsAt: now, endsAt: new Date(now.getTime() + hours * 3600 * 1000) },
-    { upsert: true, new: true }
-  ).lean();
-  res.json(gateEventView(ev));
-});
-
-app.delete('/api/bot/gate-event', botAuth, async (req, res) => {
-  const r = await GateEvent.deleteOne({ key: 'main' });
-  res.json({ ended: r.deletedCount > 0 });
-});
-
-function botView(l, d) {
-  const featured = !!(d && d.feat && d.feat.code === l.code);
+function botView(l) {
   return {
-    code: l.code, name: l.name || l.label || '', steps: gateRequiredSteps(l, d), fullSteps: l.steps.length, clicks: l.clicks || 0,
-    featured, featuredEndsAt: featured ? d.feat.endsAt : null,
-    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`,
-    createdAt: l.createdAt
+    code: l.code, name: l.name || l.label || '', steps: l.steps.length, clicks: l.clicks || 0,
+    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`
   };
 }
 
 app.get('/api/bot/gated-links', botAuth, async (req, res) => {
   const items = await GatedLink.find().sort({ createdAt: -1 }).lean();
-  const agg = await GatedVote.aggregate([{ $group: { _id: '$code', n: { $sum: 1 } } }]);
-  const likes = Object.fromEntries(agg.map(x => [x._id, x.n]));
-  const d = await getGateDiscounts();
-  res.json(items.map(l => ({ ...botView(l, d), likes: likes[l.code] || 0 })));
-});
-
-// Ranking de quem mais links desbloqueou. period: all | week (7 dias) | month (30 dias).
-// Só conta desbloqueios feitos com login Discord (é o que liga o progresso a uma pessoa),
-// 1 por link (vários dispositivos / sessões no mesmo link contam uma vez).
-app.get('/api/bot/gate-top', botAuth, async (req, res) => {
-  const period = ['week', 'month'].includes(req.query.period) ? req.query.period : 'all';
-  const me = String(req.query.discordId || '');
-  const liveCodes = (await GatedLink.find().select('code').lean()).map(l => l.code);
-  const match = { code: { $in: liveCodes }, discordId: { $nin: [null, ''] }, revealedAt: { $ne: null } };
-  if (period !== 'all') {
-    match.revealedAt = { $gte: new Date(Date.now() - (period === 'week' ? 7 : 30) * 24 * 3600 * 1000) };
-  }
-  const rows = await GatedProgress.aggregate([
-    { $match: match },
-    { $group: { _id: { discordId: '$discordId', code: '$code' }, at: { $min: '$revealedAt' } } },
-    { $group: { _id: '$_id.discordId', count: { $sum: 1 }, first: { $min: '$at' } } },
-    { $sort: { count: -1, first: 1 } }
-  ]);
-  const top = rows.slice(0, 10).map((r, i) => ({ rank: i + 1, discordId: r._id, count: r.count }));
-  let mine = null;
-  if (DISCORD_ID_RE.test(me)) {
-    const idx = rows.findIndex(r => r._id === me);
-    mine = idx >= 0 ? { rank: idx + 1, count: rows[idx].count } : { rank: null, count: 0 };
-  }
-  res.json({ period, top, mine, totalPeople: rows.length });
-});
-
-// Esta conta Discord já completou (e viu o link final) este gated link?
-// Usa o mesmo critério que conta nos "unlocked" (revealedAt).
-async function hasUnlockedGate(code, discordId) {
-  return !!(await GatedProgress.exists({ code, discordId, revealedAt: { $ne: null } }));
-}
-
-const DISCORD_ID_RE = /^\d{15,25}$/;
-
-// Estado de uma pessoa num link: já desbloqueou? já deu like? quantos likes tem?
-app.get('/api/bot/gated-links/:code/me', botAuth, async (req, res) => {
-  const discordId = String(req.query.discordId || '');
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const code = req.params.code;
-  if (!(await GatedLink.exists({ code }))) return res.status(404).json({ error: 'Link não encontrado' });
-  const [unlocked, liked, likes] = await Promise.all([
-    hasUnlockedGate(code, discordId),
-    GatedVote.exists({ code, discordId }),
-    GatedVote.countDocuments({ code })
-  ]);
-  res.json({ unlocked, liked: !!liked, likes });
-});
-
-// Like / retirar like (toggle). Só quem completou o link pode dar like.
-app.post('/api/bot/gated-links/:code/like', botAuth, async (req, res) => {
-  const discordId = String((req.body && req.body.discordId) || '');
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const code = req.params.code;
-  if (!(await GatedLink.exists({ code }))) return res.status(404).json({ error: 'Link não encontrado' });
-
-  const existing = await GatedVote.findOne({ code, discordId });
-  if (existing) {
-    await GatedVote.deleteOne({ _id: existing._id });
-  } else {
-    if (!(await hasUnlockedGate(code, discordId))) {
-      return res.status(403).json({ error: 'not_unlocked' });
-    }
-    try { await GatedVote.create({ code, discordId }); } catch (e) { /* clique duplo: já existe */ }
-  }
-  const likes = await GatedVote.countDocuments({ code });
-  res.json({ liked: !existing, likes });
-});
-
-// ── Gate Pass: endpoints do bot ─────────────────────────────────
-// Estado do passe de uma pessoa (+ tabela de preços)
-app.get('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
-  const discordId = String(req.params.discordId);
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const [p, link] = await Promise.all([GatePass.findOne({ discordId }).lean(), RobloxLink.findOne({ discordId }).lean()]);
-  res.json({ ...gatePassView(p), tiers: GATE_PASS_TIERS, robloxName: link ? link.robloxName : null });
-});
-
-// Verifica as compras na Roblox e credita o que for novo
-app.post('/api/bot/gate-pass/sync', botAuth, async (req, res) => {
-  const discordId = String((req.body && req.body.discordId) || '');
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const sync = await syncRobloxPasses(discordId);
-  const p = await GatePass.findOne({ discordId }).lean();
-  res.json({ ...gatePassView(p), tiers: GATE_PASS_TIERS, sync });
-});
-
-// 1.º passo: a pessoa diz o nome Roblox → devolvemos um código para pôr na descrição do perfil
-app.post('/api/bot/roblox/start', botAuth, async (req, res) => {
-  const discordId = String((req.body && req.body.discordId) || '');
-  const username = String((req.body && req.body.username) || '').trim();
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return res.status(400).json({ error: 'Invalid Roblox username.' });
-  if (await RobloxLink.exists({ discordId })) return res.status(409).json({ error: 'already_linked' });
-  try {
-    const r = await robloxFetch('https://users.roblox.com/v1/usernames/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ usernames: [username], excludeBannedUsers: true })
-    });
-    if (!r.ok) return res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
-    const u = ((await r.json()).data || [])[0];
-    if (!u) return res.status(404).json({ error: 'Roblox user not found.' });
-    if (await RobloxLink.exists({ robloxId: u.id })) return res.status(409).json({ error: 'roblox_taken' });
-    const code = 'LINK-' + require('crypto').randomBytes(4).toString('hex').toUpperCase();
-    await RobloxPending.findOneAndUpdate(
-      { discordId },
-      { discordId, robloxId: u.id, robloxName: u.name, code, expiresAt: new Date(Date.now() + 15 * 60 * 1000) },
-      { upsert: true }
-    );
-    res.json({ robloxName: u.name, code, expiresInMinutes: 15 });
-  } catch (e) {
-    res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
-  }
-});
-
-// 2.º passo: confirma que o código está na descrição e liga as contas
-app.post('/api/bot/roblox/verify', botAuth, async (req, res) => {
-  const discordId = String((req.body && req.body.discordId) || '');
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const pending = await RobloxPending.findOne({ discordId });
-  if (!pending) return res.status(404).json({ error: 'no_pending' });
-  try {
-    const r = await robloxFetch(`https://users.roblox.com/v1/users/${pending.robloxId}`);
-    if (!r.ok) return res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
-    const desc = String((await r.json()).description || '');
-    if (!desc.includes(pending.code)) return res.status(400).json({ error: 'code_not_found', code: pending.code, robloxName: pending.robloxName });
-    try {
-      await RobloxLink.create({ discordId, robloxId: pending.robloxId, robloxName: pending.robloxName });
-    } catch (e) {
-      return res.status(409).json({ error: 'roblox_taken' }); // alguém ligou esta conta entretanto
-    }
-    await RobloxPending.deleteOne({ _id: pending._id });
-    const sync = await syncRobloxPasses(discordId);
-    const p = await GatePass.findOne({ discordId }).lean();
-    res.json({ robloxName: pending.robloxName, ...gatePassView(p), tiers: GATE_PASS_TIERS, sync });
-  } catch (e) {
-    res.status(502).json({ error: 'Roblox is not answering right now. Try again in a minute.' });
-  }
-});
-
-// Admin atribui um passe depois de receber o pagamento. robux tem de ser um escalão exato.
-// Compras somam-se (2 × 275 = 2 slots); o escalão de 5000 dá acesso a tudo.
-app.post('/api/bot/gate-pass/grant', botAuth, async (req, res) => {
-  const { discordId, robux, by } = req.body || {};
-  if (!DISCORD_ID_RE.test(String(discordId || ''))) return res.status(400).json({ error: 'discordId inválido' });
-  const tier = GATE_PASS_TIERS.find(t => t.robux === Number(robux));
-  if (!tier) return res.status(400).json({ error: 'Escalão inválido', tiers: GATE_PASS_TIERS });
-  const p = await creditGateTier(String(discordId), tier, by);
-  res.json({ ...gatePassView(p), tiers: GATE_PASS_TIERS });
-});
-
-// Remove o passe todo (engano / reembolso)
-app.delete('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
-  const discordId = String(req.params.discordId);
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const r = await GatePass.deleteOne({ discordId });
-  res.json({ removed: r.deletedCount > 0 });
-});
-
-// Marca o link como desbloqueado para esta conta (conta nos "unlocked" e permite likes)
-async function revealForPass(link, discordId) {
-  const sessionId = 'pass:' + discordId;
-  let prog = await GatedProgress.findOne({ code: link.code, sessionId });
-  if (!prog) {
-    try {
-      prog = await GatedProgress.create({ code: link.code, sessionId, discordId, completedSteps: link.steps.length });
-    } catch (e) {
-      prog = await GatedProgress.findOne({ code: link.code, sessionId });
-    }
-  }
-  if (prog && !prog.revealedAt) {
-    prog.revealedAt = new Date();
-    prog.completedSteps = link.steps.length;
-    prog.discordId = discordId;
-    await prog.save();
-    await GatedLink.updateOne({ code: link.code }, { $inc: { clicks: 1 } });
-  }
-}
-
-// Desbloquear sem ads com o passe. Gasta 1 slot (não gasta se já estava desbloqueado
-// ou se o passe é ilimitado). Devolve o link final.
-app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) => {
-  const discordId = String((req.body && req.body.discordId) || '');
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'discordId inválido' });
-  const code = req.params.code;
-  const link = await GatedLink.findOne({ code });
-  if (!link) return res.status(404).json({ error: 'Link não encontrado' });
-
-  // Já completou este link (com ads ou com passe): devolve de graça
-  if (await hasUnlockedGate(code, discordId)) {
-    const p = await GatePass.findOne({ discordId }).lean();
-    return res.json({ targetUrl: link.targetUrl, spent: false, ...gatePassView(p) });
-  }
-
-  let pass = await GatePass.findOne({ discordId });
-  let spent = false;
-  if (!(pass && (pass.unlimited || pass.usedCodes.includes(code)))) {
-    // gasta 1 slot de forma atómica (sem passar do limite com cliques em paralelo)
-    const spendSlot = () => GatePass.findOneAndUpdate(
-      { discordId, usedCodes: { $ne: code }, $expr: { $lt: [{ $size: '$usedCodes' }, '$slots'] } },
-      { $addToSet: { usedCodes: code } },
-      { new: true }
-    );
-    pass = await spendSlot();
-    if (!pass) {
-      // Sem slots: talvez tenha acabado de comprar um gamepass → verifica na Roblox e tenta outra vez
-      await syncRobloxPasses(discordId);
-      const cur2 = await GatePass.findOne({ discordId });
-      pass = (cur2 && cur2.unlimited) ? cur2 : await spendSlot();
-    }
-    if (!pass) {
-      const cur = await GatePass.findOne({ discordId }).lean();
-      return res.status(403).json({ error: 'no_slots', ...gatePassView(cur), tiers: GATE_PASS_TIERS });
-    }
-    spent = !pass.unlimited;
-  }
-
-  await revealForPass(link, discordId);
-  res.json({ targetUrl: link.targetUrl, spent, ...gatePassView(pass) });
+  res.json(items.map(botView));
 });
 
 // Foto pública do link (usada pelo painel do Discord)
@@ -2358,8 +1872,6 @@ app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   const result = await GatedLink.deleteOne({ code: req.params.code });
   if (result.deletedCount === 0) return res.status(404).json({ error: 'Not found' });
   await GatedImage.deleteOne({ code: req.params.code });
-  await GatedVote.deleteMany({ code: req.params.code });
-  await GatePass.updateMany({}, { $pull: { usedCodes: req.params.code } }); // devolve o slot
   res.json({ success: true });
 });
 
@@ -2368,61 +1880,83 @@ app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
 // para ser confirmado quando o Linkvertise redireciona de volta.
 const GATE_PENDING_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 horas
 
-async function getOrCreateProgress(code, sessionId, req) {
-  let prog = await GatedProgress.findOne({ code, sessionId });
-  if (!prog) {
-    try {
-      prog = await GatedProgress.create({ code, sessionId });
-    } catch (e) {
-      // corrida rara: outro pedido criou entretanto
-      prog = await GatedProgress.findOne({ code, sessionId });
+// Login com Discord é OBRIGATÓRIO para fazer os passos. O progresso fica
+// guardado na conta Discord (não no browser), por isso não se perde ao mudar
+// de browser/dispositivo.
+const gateLoginUrl = (code) => '/api/gateauth/discord?from=' + encodeURIComponent(code);
+
+// Liga à conta o progresso anónimo feito neste browser (cookie rbxl_sid) antes
+// de iniciar sessão. Se a conta já tiver progresso nesse link, junta os dois
+// (fica o maior número de passos).
+async function claimAnonProgress(discordId, sid) {
+  if (!sid) return;
+  const anon = await GatedProgress.find({ sessionId: sid, discordId: null });
+  for (const a of anon) {
+    let mine = await GatedProgress.findOne({ code: a.code, discordId });
+    if (!mine) {
+      try { a.discordId = discordId; await a.save(); continue; } catch (e) {
+        mine = await GatedProgress.findOne({ code: a.code, discordId });
+      }
+    }
+    if (mine) {
+      mine.completedSteps = Math.max(mine.completedSteps, a.completedSteps);
+      mine.revealedAt = mine.revealedAt || a.revealedAt;
+      await mine.save();
+      await GatedProgress.deleteOne({ _id: a._id });
     }
   }
-  // If the person has a Discord profile session and this progress isn't
-  // linked to an account yet, link it now — this way it shows up on the
-  // profile page even if they started the link before logging in.
-  if (req && !prog.discordId) {
-    const account = await getGateAccount(req);
-    if (account) {
-      prog.discordId = account.discordId;
-      await prog.save();
+}
+
+async function getOrCreateProgress(code, account, req, res) {
+  const sid = getSession(req, res);
+  await claimAnonProgress(account.discordId, sid);
+  let prog = await GatedProgress.findOne({ code, discordId: account.discordId });
+  if (!prog) {
+    try {
+      prog = await GatedProgress.create({ code, sessionId: sid, discordId: account.discordId });
+    } catch (e) {
+      prog = await GatedProgress.findOne({ code, discordId: account.discordId }); // corrida rara
     }
   }
   return prog;
 }
 
+// Para endpoints JSON: 401 se não houver sessão Discord.
+async function gateAccountOrJson401(req, res) {
+  const account = await getGateAccount(req);
+  if (!account) {
+    res.status(401).json({ error: 'login_required', loginUrl: gateLoginUrl(req.params.code) });
+    return null;
+  }
+  return account;
+}
+
 app.get('/api/gate/:code/status', async (req, res) => {
+  const account = await gateAccountOrJson401(req, res); if (!account) return;
   const link = await GatedLink.findOne({ code: req.params.code }).lean();
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
-  const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
-  // Conta com passe (ilimitado, ou slot já gasto neste link) não precisa de passos
-  const covered = await gatePassCovers(prog.discordId, req.params.code);
-  const d = await getGateDiscounts();
-  const ev = d.ev;
-  const required = gateRequiredSteps(link, d); // evento / link em destaque pedem menos passos
+  const prog = await getOrCreateProgress(req.params.code, account, req, res);
   res.json({
-    label: link.name || link.label,
-    totalSteps: required,
-    completedSteps: covered ? required : Math.min(prog.completedSteps, required),
-    done: covered || prog.completedSteps >= required,
-    revealed: !!prog.revealedAt,
-    event: ev ? { name: ev.name, endsAt: ev.endsAt, fullSteps: link.steps.length } : null,
-    featured: !!(d.feat && d.feat.code === link.code)
+    label: link.label,
+    name: link.name || '',
+    totalSteps: link.steps.length,
+    completedSteps: prog.completedSteps,
+    done: prog.completedSteps >= link.steps.length,
+    revealed: !!prog.revealedAt
   });
 });
 
 // O utilizador navega (não fetch) para aqui para avançar para o próximo passo.
 // Só deixa avançar para o passo que realmente falta — não dá para saltar.
 app.get('/api/gate/:code/step/:n/go', async (req, res) => {
+  const account = await getGateAccount(req);
+  if (!account) return res.redirect(gateLoginUrl(req.params.code));
   const link = await GatedLink.findOne({ code: req.params.code }).lean();
   if (!link) return res.status(404).send('Link não encontrado.');
   const n = parseInt(req.params.n, 10);
-  const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
+  const prog = await getOrCreateProgress(req.params.code, account, req, res);
 
-  const required = gateRequiredSteps(link, await getGateDiscounts());
-  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > required) {
+  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > link.steps.length) {
     return res.redirect('/l/' + req.params.code);
   }
 
@@ -2436,130 +1970,35 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   res.redirect(step.linkvertiseUrl);
 });
 
-// ─── Anti-bypass do Linkvertise ────────────────────────────────
-// Quando a pessoa completa os anúncios, o Linkvertise acrescenta ?hash=... ao destino
-// (o nosso /confirm). O hash vive 10 s e só pode ser verificado UMA vez, por isso
-// ninguém o consegue inventar nem reutilizar: confirma que passou mesmo pelos anúncios.
-//   LINKVERTISE_ANTI_BYPASS_TOKEN  (no .env)  → token anti-bypass do painel de publisher
-//   Modo (muda-se na página de admin, sem reiniciar):
-//     "enforce" → bloqueia quem não tem hash válido (padrão quando há token)
-//     "log"     → só regista o que acontece, não bloqueia (para testar)
-//     "off"     → não verifica nada
-//   LINKVERTISE_ANTI_BYPASS_MODE (no .env, opcional) → modo inicial, até alguém o mudar no admin
-const LV_ANTI_BYPASS_TOKEN = process.env.LINKVERTISE_ANTI_BYPASS_TOKEN || '';
-const LV_MODES = ['off', 'log', 'enforce'];
-const _lvEnvMode = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || '').toLowerCase();
-
-const gateSettingSchema = new mongoose.Schema({
-  key:  { type: String, required: true, unique: true },
-  mode: { type: String, default: 'enforce' }
-});
-const GateSetting = mongoose.model('GateSetting', gateSettingSchema);
-
-// Modo atual: o que está guardado no admin > o do .env > enforce. Sem token → off.
-async function getAntiBypassMode() {
-  if (!LV_ANTI_BYPASS_TOKEN) return 'off';
-  const st = await GateSetting.findOne({ key: 'antibypass' }).lean();
-  if (st && LV_MODES.includes(st.mode)) return st.mode;
-  return LV_MODES.includes(_lvEnvMode) ? _lvEnvMode : 'enforce';
-}
-
-if (LV_ANTI_BYPASS_TOKEN) console.log('[anti-bypass] token carregado; o modo vê-se e muda-se na página de admin.');
-else console.warn('[anti-bypass] LINKVERTISE_ANTI_BYPASS_TOKEN não definido: os passos NÃO são verificados com o Linkvertise.');
-
-// Últimas verificações (só em memória) para a página de admin mostrar o que está a acontecer
-const lvRecent = [];
-function lvRecentPush(entry) {
-  lvRecent.unshift({ at: new Date(), ...entry });
-  if (lvRecent.length > 50) lvRecent.pop();
-}
-
-// Devolve { verdict: true | false | 'error', detail }
-async function verifyLinkvertiseHash(hash) {
-  if (!/^[A-Za-z0-9_-]{64}$/.test(hash || '')) return { verdict: false, detail: hash ? 'hash com formato inválido' : 'chegou sem hash' };
-  if (typeof fetch !== 'function') { console.error('[anti-bypass] Node 18+ é necessário'); return { verdict: 'error', detail: 'Node 18+ é necessário' }; }
-  try {
-    const url = 'https://publisher.linkvertise.com/api/v1/anti_bypassing' +
-      `?token=${encodeURIComponent(LV_ANTI_BYPASS_TOKEN)}&hash=${encodeURIComponent(hash)}`;
-    const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
-    const txt = (await r.text()).trim().replace(/^"|"$/g, '');
-    // O Linkvertise responde em texto simples (TRUE/FALSE) ou em JSON ({"status":true}).
-    let verdict = null;
-    if (txt.toUpperCase() === 'TRUE') verdict = true;
-    else if (txt.toUpperCase() === 'FALSE') verdict = false;
-    else {
-      try {
-        const j = JSON.parse(txt);
-        if (typeof j.status === 'boolean') verdict = j.status;
-      } catch {}
-    }
-    if (verdict === true) return { verdict: true, detail: 'ok' };
-    if (verdict === false) return { verdict: false, detail: 'hash não encontrado (inválido, expirado ou já usado)' };
-    console.error('[anti-bypass] Resposta inesperada do Linkvertise:', r.status, txt.slice(0, 80)); // ex.: "Invalid token."
-    return { verdict: 'error', detail: `Linkvertise respondeu: ${txt.slice(0, 80) || r.status}` };
-  } catch (e) {
-    console.error('[anti-bypass] Falha a falar com o Linkvertise:', e.message);
-    return { verdict: 'error', detail: `sem resposta do Linkvertise (${e.message})` };
-  }
-}
-
-// Testa o token sem precisar de passar pelos anúncios: com um hash falso, um token certo
-// responde FALSE e um token errado responde "Invalid token."
-async function testLinkvertiseToken() {
-  if (!LV_ANTI_BYPASS_TOKEN) return { ok: false, message: 'Falta LINKVERTISE_ANTI_BYPASS_TOKEN no .env do site.' };
-  if (typeof fetch !== 'function') return { ok: false, message: 'O site precisa de Node 18 ou mais recente.' };
-  try {
-    const url = 'https://publisher.linkvertise.com/api/v1/anti_bypassing' +
-      `?token=${encodeURIComponent(LV_ANTI_BYPASS_TOKEN)}&hash=${'0'.repeat(64)}`;
-    const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
-    const txt = (await r.text()).trim().replace(/^"|"$/g, '');
-    if (txt.toUpperCase() === 'FALSE') return { ok: true, message: 'Token válido: o Linkvertise reconheceu-o.' };
-    if (/"status"\s*:\s*false/i.test(txt)) return { ok: true, message: 'Token válido: o Linkvertise reconheceu-o.' };
-    if (/invalid token/i.test(txt)) return { ok: false, message: 'Token inválido: o Linkvertise não o reconhece. Confirma o token no painel de publisher e no .env.' };
-    return { ok: false, message: `Resposta inesperada do Linkvertise (${r.status}): ${txt.slice(0, 80)}` };
-  } catch (e) {
-    return { ok: false, message: `Não consegui falar com o Linkvertise: ${e.message}` };
-  }
-}
-
-// Isto é o URL que deves configurar como destino do Linkvertise em cada passo.
+// Destino final de cada Linkvertise (gerado automaticamente).
 app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   const n = parseInt(req.params.n, 10);
-  const sessionId = getSession(req, res);
-  let prog = await GatedProgress.findOne({ code: req.params.code, sessionId });
+  const code = req.params.code;
+  const account = await getGateAccount(req);
+  let prog = null;
 
-  // Safety net: if the cookie didn't survive the round trip to Linkvertise
-  // (common on Safari/iOS tracking protection, in-app browsers like
-  // Discord/Instagram, or private mode), try to recognize the person by
-  // the IP that clicked "Continue" for this code+step, within the valid window.
-  if (!prog || prog.pendingStep !== n) {
-    const ip = getClientIp(req);
+  if (account) {
+    prog = await getOrCreateProgress(code, account, req, res);
+  } else {
+    // Rede de segurança: se o cookie de login não sobreviveu à ida ao
+    // Linkvertise (browsers dentro de apps, modo privado, Safari/iOS),
+    // reconhece a conta pelo IP que clicou em "continuar" para este passo.
     const fallback = await GatedProgress.findOne({
-      code: req.params.code,
-      pendingStep: n,
-      pendingIp: ip
+      code, pendingStep: n, pendingIp: getClientIp(req), discordId: { $ne: null }
     }).sort({ pendingAt: -1 });
     if (fallback && fallback.pendingAt && (Date.now() - fallback.pendingAt.getTime()) <= GATE_PENDING_WINDOW_MS) {
       prog = fallback;
-      // Re-sync this browser's cookie with the progress we found, so the
-      // next steps work normally again.
-      res.cookie(SESSION_COOKIE, prog.sessionId, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'lax',
-        maxAge: 10 * 365 * 24 * 60 * 60 * 1000
-      });
     }
   }
 
   const fail = (msg) => res.status(403).send(
     `<!doctype html><meta charset="utf-8"><body style="background:#0d0d1a;color:#e8e8ff;font-family:sans-serif;padding:40px;text-align:center">
       <h2>${msg}</h2>
-      <p><a href="/l/${req.params.code}" style="color:#7289da">Voltar e tentar novamente</a></p>
+      <p><a href="/l/${code}" style="color:#7289da">Voltar e tentar novamente</a></p>
     </body>`
   );
 
-  if (!prog) return fail('Sessão não encontrada. Volta a abrir o link.');
+  if (!prog) return fail('Sessão não encontrada. Inicia sessão com Discord e volta a abrir o link.');
   if (prog.pendingStep !== n) return fail('Passo inválido ou fora de ordem.');
   if (!prog.pendingAt || (Date.now() - prog.pendingAt.getTime()) > GATE_PENDING_WINDOW_MS) {
     return fail('Este passo expirou. Volta a tentar.');
@@ -2570,37 +2009,21 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
     return fail('Não passaste pelo Linkvertise. Usa o botão da página.');
   }
 
-  // Anti-bypass: o Linkvertise tem de confirmar o hash (só funciona uma vez por hash)
-  const abMode = await getAntiBypassMode();
-  if (abMode !== 'off') {
-    const hashParam = String(req.query.hash || '');
-    const v = await verifyLinkvertiseHash(hashParam);
-    lvRecentPush({ code: req.params.code, step: n, hasHash: !!hashParam, verdict: v.verdict, detail: v.detail, mode: abMode });
-    console.log(`[anti-bypass] code=${req.params.code} step=${n} hash=${hashParam ? 'sim' : 'nao'} resultado=${v.verdict} (${v.detail}) modo=${abMode}`);
-    if (abMode === 'enforce' && v.verdict !== true) {
-      return fail(v.verdict === 'error'
-        ? 'Não foi possível validar o Linkvertise agora. Volta a tentar este passo.'
-        : 'Não passaste pelos anúncios do Linkvertise. Usa o botão da página e completa o passo.');
-    }
-  }
-
   prog.completedSteps = Math.max(prog.completedSteps, n);
   prog.pendingStep = null;
   prog.pendingAt = null;
   prog.updatedAt = new Date();
   await prog.save();
 
-  res.redirect('/l/' + req.params.code);
+  res.redirect('/l/' + code);
 });
 
 app.get('/api/gate/:code/reveal', async (req, res) => {
+  const account = await gateAccountOrJson401(req, res); if (!account) return;
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
-  const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
-  const covered = await gatePassCovers(prog.discordId, req.params.code);
-  const requiredNow = gateRequiredSteps(link, await getGateDiscounts());
-  if (!covered && prog.completedSteps < requiredNow) {
+  const prog = await getOrCreateProgress(req.params.code, account, req, res);
+  if (prog.completedSteps < link.steps.length) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
   if (!prog.revealedAt) {
@@ -2612,7 +2035,10 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   res.json({ targetUrl: link.targetUrl });
 });
 
-app.get('/l/:code', (req, res) => {
+// Página pública: sem sessão Discord, vai primeiro para o login e volta aqui.
+app.get('/l/:code', async (req, res) => {
+  const account = await getGateAccount(req);
+  if (!account) return res.redirect(gateLoginUrl(req.params.code));
   res.sendFile(path.join(__dirname, 'public', 'gate.html'));
 });
 
@@ -2673,12 +2099,7 @@ app.get('/api/gateauth/callback', async (req, res) => {
     // Link any anonymous progress already made on this browser (rbxl_sid
     // cookie) to the Discord account, so nothing you'd already started is lost.
     const anonSid = req.cookies && req.cookies[SESSION_COOKIE];
-    if (anonSid) {
-      await GatedProgress.updateMany(
-        { sessionId: anonSid, discordId: null },
-        { discordId: profile.id }
-      );
-    }
+    await claimAnonProgress(profile.id, anonSid);
 
     res.cookie(GATE_TOKEN_COOKIE, account.sessionToken, {
       httpOnly: true, secure: true, sameSite: 'lax',
@@ -2712,18 +2133,16 @@ app.get('/api/gateauth/progress', async (req, res) => {
   const codes = progresses.map(p => p.code);
   const links = await GatedLink.find({ code: { $in: codes } }).lean();
   const linkByCode = Object.fromEntries(links.map(l => [l.code, l]));
-  const d = await getGateDiscounts();
   const out = progresses
     .filter(p => linkByCode[p.code])
     .map(p => {
       const link = linkByCode[p.code];
-      const required = gateRequiredSteps(link, d);
       return {
         code: p.code,
-        label: link.name || link.label || '',
-        totalSteps: required,
-        completedSteps: Math.min(p.completedSteps, required),
-        done: p.completedSteps >= required,
+        label: link.label || '',
+        totalSteps: link.steps.length,
+        completedSteps: p.completedSteps,
+        done: p.completedSteps >= link.steps.length,
         revealed: !!p.revealedAt,
         updatedAt: p.updatedAt
       };
@@ -2779,86 +2198,6 @@ app.get('/api/admin/linkvertise', adminAuth, async (req, res) => {
     total: items.length,
     users: Object.values(byUser).sort((a, b) => b.count - a.count),
     items
-  });
-});
-
-// ── Admin: anti-bypass (modo, teste do token, últimas verificações) ──
-app.get('/api/admin/anti-bypass', adminAuth, async (req, res) => {
-  const recent = lvRecent.slice(0, 30);
-  res.json({
-    tokenSet: !!LV_ANTI_BYPASS_TOKEN,
-    mode: await getAntiBypassMode(),
-    recent,
-    counts: {
-      ok: lvRecent.filter(e => e.verdict === true).length,
-      blocked: lvRecent.filter(e => e.verdict === false).length,
-      error: lvRecent.filter(e => e.verdict === 'error').length
-    }
-  });
-});
-
-app.post('/api/admin/anti-bypass', adminAuth, async (req, res) => {
-  const mode = String((req.body && req.body.mode) || '');
-  if (!LV_MODES.includes(mode)) return res.status(400).json({ error: 'Modo inválido.' });
-  if (mode !== 'off' && !LV_ANTI_BYPASS_TOKEN) return res.status(400).json({ error: 'Falta LINKVERTISE_ANTI_BYPASS_TOKEN no .env do site.' });
-  await GateSetting.findOneAndUpdate({ key: 'antibypass' }, { key: 'antibypass', mode }, { upsert: true });
-  res.json({ mode });
-});
-
-app.post('/api/admin/anti-bypass/test', adminAuth, async (req, res) => {
-  res.json(await testLinkvertiseToken());
-});
-
-// ── Admin: unlocks por pessoa ───────────────────────────────────
-// Lista de pessoas com quantos links já desbloquearam (1 por link; só links que ainda existem).
-app.get('/api/admin/gate-unlocks', adminAuth, async (req, res) => {
-  const q = String(req.query.q || '').trim().toLowerCase();
-  const codes = (await GatedLink.find().select('code').lean()).map(l => l.code);
-  const rows = await GatedProgress.aggregate([
-    { $match: { code: { $in: codes }, discordId: { $nin: [null, ''] }, revealedAt: { $ne: null } } },
-    { $group: { _id: { discordId: '$discordId', code: '$code' }, at: { $min: '$revealedAt' } } },
-    { $group: { _id: '$_id.discordId', count: { $sum: 1 }, last: { $max: '$at' } } },
-    { $sort: { count: -1, last: -1 } }
-  ]);
-  const accounts = await GateAccount.find({ discordId: { $in: rows.map(r => r._id) } }).select('discordId discordTag').lean();
-  const tagById = Object.fromEntries(accounts.map(a => [a.discordId, a.discordTag || '']));
-  let people = rows.map(r => ({ discordId: r._id, discordTag: tagById[r._id] || '', count: r.count, last: r.last }));
-  if (q) people = people.filter(p => p.discordId.includes(q) || p.discordTag.toLowerCase().includes(q));
-  res.json({ totalLinks: codes.length, totalPeople: rows.length, people: people.slice(0, 200) });
-});
-
-// Detalhe de uma pessoa: que links desbloqueou, quando e como (anúncios ou passe).
-app.get('/api/admin/gate-unlocks/:discordId', adminAuth, async (req, res) => {
-  const discordId = String(req.params.discordId);
-  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'ID de Discord inválido.' });
-  const [progress, links, account, pass, roblox] = await Promise.all([
-    GatedProgress.find({ discordId, revealedAt: { $ne: null } }).select('code sessionId revealedAt').lean(),
-    GatedLink.find().select('code name label').lean(),
-    GateAccount.findOne({ discordId }).select('discordTag').lean(),
-    GatePass.findOne({ discordId }).lean(),
-    RobloxLink.findOne({ discordId }).select('robloxName').lean()
-  ]);
-  const nameByCode = Object.fromEntries(links.map(l => [l.code, l.name || l.label || l.code]));
-  const byCode = {};
-  for (const p of progress) {
-    if (!nameByCode[p.code]) continue; // link já apagado
-    const viaPass = String(p.sessionId || '').startsWith('pass:');
-    const cur = byCode[p.code];
-    if (!cur) byCode[p.code] = { code: p.code, name: nameByCode[p.code], at: p.revealedAt, via: viaPass ? 'pass' : 'ads' };
-    else {
-      if (p.revealedAt < cur.at) cur.at = p.revealedAt;
-      if (!viaPass) cur.via = 'ads'; // se também completou pelos anúncios, conta como anúncios
-    }
-  }
-  const unlocked = Object.values(byCode).sort((a, b) => b.at - a.at);
-  res.json({
-    discordId,
-    discordTag: account ? account.discordTag : '',
-    totalLinks: links.length,
-    count: unlocked.length,
-    unlocked,
-    pass: gatePassView(pass),
-    robloxName: roblox ? roblox.robloxName : null
   });
 });
 
