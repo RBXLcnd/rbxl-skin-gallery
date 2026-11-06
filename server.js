@@ -2443,9 +2443,10 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
 //   LINKVERTISE_ANTI_BYPASS_MODE   (no .env) → "enforce" (padrão: bloqueia quem não tem hash válido)
 //                                              ou "log" (só regista, não bloqueia; para testar)
 const LV_ANTI_BYPASS_TOKEN = process.env.LINKVERTISE_ANTI_BYPASS_TOKEN || '';
-const LV_ANTI_BYPASS_MODE = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || 'enforce').toLowerCase() === 'log' ? 'log' : 'enforce';
-if (LV_ANTI_BYPASS_TOKEN) console.log(`[anti-bypass] Linkvertise anti-bypass ligado em modo "${LV_ANTI_BYPASS_MODE}"`);
-else console.warn('[anti-bypass] LINKVERTISE_ANTI_BYPASS_TOKEN não definido: os passos NÃO são verificados com o Linkvertise.');
+const _lvMode = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || '').toLowerCase();
+const LV_ANTI_BYPASS_MODE = ['log', 'enforce'].includes(_lvMode) ? _lvMode : 'off'; // padrão: desligado (como antes)
+if (LV_ANTI_BYPASS_TOKEN && LV_ANTI_BYPASS_MODE !== 'off') console.log(`[anti-bypass] Linkvertise anti-bypass ligado em modo "${LV_ANTI_BYPASS_MODE}"`);
+else console.log('[anti-bypass] desligado (os passos não são verificados com o Linkvertise).');
 
 // true / false / 'error' (Linkvertise não respondeu bem) / 'disabled' (sem token)
 async function verifyLinkvertiseHash(hash) {
@@ -2516,7 +2517,7 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   }
 
   // Anti-bypass: o Linkvertise tem de confirmar o hash (só funciona uma vez por hash)
-  if (LV_ANTI_BYPASS_TOKEN) {
+  if (LV_ANTI_BYPASS_TOKEN && LV_ANTI_BYPASS_MODE !== 'off') {
     const verdict = await verifyLinkvertiseHash(String(req.query.hash || ''));
     console.log(`[anti-bypass] code=${req.params.code} step=${n} hash=${req.query.hash ? 'sim' : 'nao'} resultado=${verdict} modo=${LV_ANTI_BYPASS_MODE}`);
     if (LV_ANTI_BYPASS_MODE === 'enforce' && verdict !== true) {
