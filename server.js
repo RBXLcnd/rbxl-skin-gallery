@@ -2435,6 +2435,38 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   res.redirect(step.linkvertiseUrl);
 });
 
+// ─── Anti-bypass do Linkvertise ────────────────────────────────
+// Quando a pessoa completa os anúncios, o Linkvertise acrescenta ?hash=... ao destino
+// (o nosso /confirm). O hash vive 10 s e só pode ser verificado UMA vez, por isso
+// ninguém o consegue inventar nem reutilizar: confirma que passou mesmo pelos anúncios.
+//   LINKVERTISE_ANTI_BYPASS_TOKEN  (no .env) → token anti-bypass do painel de publisher
+//   LINKVERTISE_ANTI_BYPASS_MODE   (no .env) → "log" (só regista, não bloqueia; é o padrão)
+//                                              ou "enforce" (bloqueia quem não tem hash válido)
+const LV_ANTI_BYPASS_TOKEN = process.env.LINKVERTISE_ANTI_BYPASS_TOKEN || '';
+const LV_ANTI_BYPASS_MODE = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || 'log').toLowerCase() === 'enforce' ? 'enforce' : 'log';
+if (LV_ANTI_BYPASS_TOKEN) console.log(`[anti-bypass] Linkvertise anti-bypass ligado em modo "${LV_ANTI_BYPASS_MODE}"`);
+else console.warn('[anti-bypass] LINKVERTISE_ANTI_BYPASS_TOKEN não definido: os passos NÃO são verificados com o Linkvertise.');
+
+// true / false / 'error' (Linkvertise não respondeu bem) / 'disabled' (sem token)
+async function verifyLinkvertiseHash(hash) {
+  if (!LV_ANTI_BYPASS_TOKEN) return 'disabled';
+  if (!/^[A-Za-z0-9_-]{64}$/.test(hash || '')) return false; // sem hash (ou formato errado)
+  if (typeof fetch !== 'function') { console.error('[anti-bypass] Node 18+ é necessário'); return 'error'; }
+  try {
+    const url = 'https://publisher.linkvertise.com/api/v1/anti_bypassing' +
+      `?token=${encodeURIComponent(LV_ANTI_BYPASS_TOKEN)}&hash=${encodeURIComponent(hash)}`;
+    const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
+    const txt = (await r.text()).trim().replace(/^"|"$/g, '').toUpperCase();
+    if (txt === 'TRUE') return true;
+    if (txt === 'FALSE') return false;
+    console.error('[anti-bypass] Resposta inesperada do Linkvertise:', r.status, txt.slice(0, 80)); // ex.: "Invalid token."
+    return 'error';
+  } catch (e) {
+    console.error('[anti-bypass] Falha a falar com o Linkvertise:', e.message);
+    return 'error';
+  }
+}
+
 // Isto é o URL que deves configurar como destino do Linkvertise em cada passo.
 app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   const n = parseInt(req.params.n, 10);
@@ -2481,6 +2513,17 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   const referer = (req.get('referer') || '').toLowerCase();
   if (referer && !referer.includes('linkvertise') && !referer.includes('link-to.net')) {
     return fail('Não passaste pelo Linkvertise. Usa o botão da página.');
+  }
+
+  // Anti-bypass: o Linkvertise tem de confirmar o hash (só funciona uma vez por hash)
+  if (LV_ANTI_BYPASS_TOKEN) {
+    const verdict = await verifyLinkvertiseHash(String(req.query.hash || ''));
+    console.log(`[anti-bypass] code=${req.params.code} step=${n} hash=${req.query.hash ? 'sim' : 'nao'} resultado=${verdict} modo=${LV_ANTI_BYPASS_MODE}`);
+    if (LV_ANTI_BYPASS_MODE === 'enforce' && verdict !== true) {
+      return fail(verdict === 'error'
+        ? 'Não foi possível validar o Linkvertise agora. Volta a tentar este passo.'
+        : 'Não passaste pelos anúncios do Linkvertise. Usa o botão da página e completa o passo.');
+    }
   }
 
   prog.completedSteps = Math.max(prog.completedSteps, n);
