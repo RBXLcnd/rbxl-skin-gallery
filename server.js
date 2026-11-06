@@ -2130,7 +2130,8 @@ app.get('/api/bot/gated-links', botAuth, async (req, res) => {
 app.get('/api/bot/gate-top', botAuth, async (req, res) => {
   const period = ['week', 'month'].includes(req.query.period) ? req.query.period : 'all';
   const me = String(req.query.discordId || '');
-  const match = { discordId: { $nin: [null, ''] }, revealedAt: { $ne: null } };
+  const liveCodes = (await GatedLink.find().select('code').lean()).map(l => l.code);
+  const match = { code: { $in: liveCodes }, discordId: { $nin: [null, ''] }, revealedAt: { $ne: null } };
   if (period !== 'all') {
     match.revealedAt = { $gte: new Date(Date.now() - (period === 'week' ? 7 : 30) * 24 * 3600 * 1000) };
   }
@@ -2722,6 +2723,59 @@ app.get('/api/admin/linkvertise', adminAuth, async (req, res) => {
     total: items.length,
     users: Object.values(byUser).sort((a, b) => b.count - a.count),
     items
+  });
+});
+
+// ── Admin: unlocks por pessoa ───────────────────────────────────
+// Lista de pessoas com quantos links já desbloquearam (1 por link; só links que ainda existem).
+app.get('/api/admin/gate-unlocks', adminAuth, async (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const codes = (await GatedLink.find().select('code').lean()).map(l => l.code);
+  const rows = await GatedProgress.aggregate([
+    { $match: { code: { $in: codes }, discordId: { $nin: [null, ''] }, revealedAt: { $ne: null } } },
+    { $group: { _id: { discordId: '$discordId', code: '$code' }, at: { $min: '$revealedAt' } } },
+    { $group: { _id: '$_id.discordId', count: { $sum: 1 }, last: { $max: '$at' } } },
+    { $sort: { count: -1, last: -1 } }
+  ]);
+  const accounts = await GateAccount.find({ discordId: { $in: rows.map(r => r._id) } }).select('discordId discordTag').lean();
+  const tagById = Object.fromEntries(accounts.map(a => [a.discordId, a.discordTag || '']));
+  let people = rows.map(r => ({ discordId: r._id, discordTag: tagById[r._id] || '', count: r.count, last: r.last }));
+  if (q) people = people.filter(p => p.discordId.includes(q) || p.discordTag.toLowerCase().includes(q));
+  res.json({ totalLinks: codes.length, totalPeople: rows.length, people: people.slice(0, 200) });
+});
+
+// Detalhe de uma pessoa: que links desbloqueou, quando e como (anúncios ou passe).
+app.get('/api/admin/gate-unlocks/:discordId', adminAuth, async (req, res) => {
+  const discordId = String(req.params.discordId);
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'ID de Discord inválido.' });
+  const [progress, links, account, pass, roblox] = await Promise.all([
+    GatedProgress.find({ discordId, revealedAt: { $ne: null } }).select('code sessionId revealedAt').lean(),
+    GatedLink.find().select('code name label').lean(),
+    GateAccount.findOne({ discordId }).select('discordTag').lean(),
+    GatePass.findOne({ discordId }).lean(),
+    RobloxLink.findOne({ discordId }).select('robloxName').lean()
+  ]);
+  const nameByCode = Object.fromEntries(links.map(l => [l.code, l.name || l.label || l.code]));
+  const byCode = {};
+  for (const p of progress) {
+    if (!nameByCode[p.code]) continue; // link já apagado
+    const viaPass = String(p.sessionId || '').startsWith('pass:');
+    const cur = byCode[p.code];
+    if (!cur) byCode[p.code] = { code: p.code, name: nameByCode[p.code], at: p.revealedAt, via: viaPass ? 'pass' : 'ads' };
+    else {
+      if (p.revealedAt < cur.at) cur.at = p.revealedAt;
+      if (!viaPass) cur.via = 'ads'; // se também completou pelos anúncios, conta como anúncios
+    }
+  }
+  const unlocked = Object.values(byCode).sort((a, b) => b.at - a.at);
+  res.json({
+    discordId,
+    discordTag: account ? account.discordTag : '',
+    totalLinks: links.length,
+    count: unlocked.length,
+    unlocked,
+    pass: gatePassView(pass),
+    robloxName: roblox ? roblox.robloxName : null
   });
 });
 
