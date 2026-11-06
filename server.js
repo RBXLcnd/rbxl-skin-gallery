@@ -2436,30 +2436,6 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   res.redirect(step.linkvertiseUrl);
 });
 
-// Usado pelo gate.html com a Full Script API do Linkvertise: o script do
-// Linkvertise é que leva a pessoa para o Linkvertise (sem passar pelo /go),
-// por isso o gate.html avisa o servidor com sendBeacon no momento do clique
-// para ficar registado o passo pendente (igual ao que o /go faz).
-app.post('/api/gate/:code/step/:n/start', async (req, res) => {
-  const link = await GatedLink.findOne({ code: req.params.code }).lean();
-  if (!link) return res.status(404).end();
-  const n = parseInt(req.params.n, 10);
-  const sessionId = getSession(req, res);
-  const prog = await getOrCreateProgress(req.params.code, sessionId, req);
-
-  const required = gateRequiredSteps(link, await getGateDiscounts());
-  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > required) {
-    return res.status(409).end();
-  }
-
-  prog.pendingStep = n;
-  prog.pendingAt = new Date();
-  prog.pendingIp = getClientIp(req);
-  prog.updatedAt = new Date();
-  await prog.save();
-  res.status(204).end();
-});
-
 // ─── Anti-bypass do Linkvertise ────────────────────────────────
 // Quando a pessoa completa os anúncios, o Linkvertise acrescenta ?hash=... ao destino
 // (o nosso /confirm). O hash vive 10 s e só pode ser verificado UMA vez, por isso
