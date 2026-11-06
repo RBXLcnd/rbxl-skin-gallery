@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -35,31 +36,127 @@ mongoose.set('bufferTimeoutMS', 10000);
   };
 });
 
-// Needed so req.ip / x-forwarded-for reflect the real client IP when the
-// app runs behind a reverse proxy / hosting platform load balancer.
-app.set('trust proxy', true);
+// ─── Segurança: configuração base ─────────────────────────────
+const IS_HTTPS = (process.env.SITE_URL || '').startsWith('https://') || process.env.NODE_ENV === 'production';
+app.disable('x-powered-by');
 
-app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: '2mb' }));
-app.use(cookieParser());
+// Quantos proxies existem à frente da app (1 = só o proxy da hospedagem).
+// IMPORTANTE: antes confiava-se no primeiro valor do X-Forwarded-For, que o
+// próprio cliente pode forjar (contornava limites por IP e o anti brute-force).
+// Se atrás tiveres Cloudflare + a hospedagem, põe TRUST_PROXY=2.
+const TRUST_PROXY_HOPS = Math.max(0, parseInt(process.env.TRUST_PROXY || '1', 10) || 0);
+app.set('trust proxy', TRUST_PROXY_HOPS);
 
-// Headers de segurança básicos — protegem contra XSS, clickjacking e fugas de informação
+// CORS: só o próprio site (e origens extra em ALLOWED_ORIGINS, separadas por vírgula).
+// Antes refletia QUALQUER origem com credenciais.
+const ALLOWED_ORIGINS = new Set();
+try { if (process.env.SITE_URL) ALLOWED_ORIGINS.add(new URL(process.env.SITE_URL).origin); } catch {}
+(process.env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean).forEach(o => ALLOWED_ORIGINS.add(o));
+app.use(cors({
+  origin: (origin, cb) => cb(null, !origin || ALLOWED_ORIGINS.has(origin)),
+  credentials: true
+}));
+
+// Proteção CSRF: pedidos que alteram dados e vêm de um browser têm de ter
+// Origin igual ao do próprio site. (O bot e o curl não enviam Origin, passam.)
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  const origin = req.headers.origin;
+  if (!origin) return next();
+  try {
+    const o = new URL(origin);
+    if (o.host === req.get('host') || ALLOWED_ORIGINS.has(o.origin)) return next();
+  } catch {}
+  return res.status(403).json({ error: 'Forbidden origin' });
+});
+
+// Headers de segurança
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('X-XSS-Protection', '0'); // desativado de propósito: o filtro antigo do browser é que causava falhas
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  // CSP "segura": não limita scripts/estilos (não parte as páginas), mas bloqueia
+  // clickjacking, <base> injetado, plugins e formulários para sites externos.
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'");
+  if (IS_HTTPS) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   next();
+});
+
+// Limitador de pedidos em memória (sem dependências extra).
+function makeLimiter({ windowMs, max, key, message }) {
+  const hits = new Map();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
+  }, Math.min(windowMs, 60 * 1000)).unref();
+  return (req, res, next) => {
+    const k = key ? key(req) : getClientIp(req);
+    const now = Date.now();
+    let e = hits.get(k);
+    if (!e || e.resetAt <= now) { e = { count: 0, resetAt: now + windowMs }; hits.set(k, e); }
+    e.count++;
+    if (e.count > max) {
+      res.setHeader('Retry-After', Math.ceil((e.resetAt - now) / 1000));
+      return res.status(429).json({ error: message || 'Too many requests. Slow down.' });
+    }
+    next();
+  };
+}
+const apiReadLimiter  = makeLimiter({ windowMs: 60 * 1000, max: 600 });
+const apiWriteLimiter = makeLimiter({ windowMs: 60 * 1000, max: 90, message: 'Too many requests. Try again in a minute.' });
+const gateLimiter     = makeLimiter({ windowMs: 60 * 1000, max: 60 });
+const oauthLimiter    = makeLimiter({ windowMs: 10 * 60 * 1000, max: 40, message: 'Too many login attempts. Try again later.' });
+app.use('/api/', (req, res, next) =>
+  (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' ? apiReadLimiter : apiWriteLimiter)(req, res, next));
+// A foto do painel do Discord não conta para o limite do fluxo dos passos
+app.use('/api/gate/', (req, res, next) => req.path.endsWith('/image') ? next() : gateLimiter(req, res, next));
+app.use('/api/gateauth/discord', oauthLimiter);
+app.use('/api/partner/auth', oauthLimiter);
+
+app.use(express.json({ limit: '2mb' }));
+app.use(cookieParser());
+
+// Erros do body parser (JSON inválido / demasiado grande) → resposta limpa
+app.use((err, req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')) {
+    return res.status(err.status || 400).json({ error: err.type === 'entity.too.large' ? 'Request too large' : 'Invalid JSON' });
+  }
+  next(err);
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Returns the best-effort real client IP (first hop in X-Forwarded-For).
+// IP real do cliente. Usa req.ip, que respeita TRUST_PROXY (não se pode forjar
+// com um header X-Forwarded-For enviado pelo cliente).
 function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (fwd) return fwd.split(',')[0].trim();
   return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+// Valida o parâmetro :code em todas as rotas (só letras, números, _ e -)
+app.param('code', (req, res, next, val) => {
+  if (/^[A-Za-z0-9_-]{1,32}$/.test(String(val))) return next();
+  res.status(404).json({ error: 'Not found' });
+});
+
+// Estado do OAuth do Discord com nonce (anti login-CSRF).
+function oauthStateStart(res, cookieName, payload) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  res.cookie(cookieName, nonce, { httpOnly: true, secure: IS_HTTPS, sameSite: 'lax', maxAge: 10 * 60 * 1000 });
+  return nonce + '.' + payload;
+}
+// Devolve o payload se o nonce bate certo, ou null se o estado é inválido.
+function oauthStateCheck(req, res, cookieName, state) {
+  const nonce = req.cookies && req.cookies[cookieName];
+  res.clearCookie(cookieName);
+  const str = String(state || '');
+  const i = str.indexOf('.');
+  if (!nonce || i < 0) return null;
+  const got = str.slice(0, i);
+  if (got.length !== nonce.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(got), Buffer.from(nonce))) return null;
+  return str.slice(i + 1);
 }
 
 // ─── Schemas ──────────────────────────────────────────────────
@@ -299,6 +396,7 @@ const gatedLinkSchema = new mongoose.Schema({
   clicks:    { type: Number, default: 0 }, // quantas vezes o link final foi revelado
   name:      { type: String, default: '' },    // nome público do link (mostrado no painel do bot)
   hasImage:  { type: Boolean, default: false },
+  likedBy:   { type: [String], default: [] },  // Discord IDs que deram 👍 (só quem desbloqueou pode)
   imageVersion: { type: Number, default: 0 },  // muda sempre que a foto muda (cache-bust)
   createdAt: { type: Date, default: Date.now }
 });
@@ -312,6 +410,207 @@ const gatedImageSchema = new mongoose.Schema({
 });
 const GatedImage = mongoose.model('GatedImage', gatedImageSchema);
 
+// ─── Config do Gate: evento de passos reduzidos + link em destaque ─────────
+const gateConfigSchema = new mongoose.Schema({
+  key:          { type: String, default: 'main', unique: true },
+  // Evento: durante X horas todos os links precisam de uma fração dos passos
+  eventName:    { type: String, default: '' },
+  eventFactor:  { type: Number, default: 1 },     // 0.25 = só 25% dos passos
+  eventEndsAt:  { type: Date, default: null },
+  // Destaque: 1 link com menos passos, muda de X em X dias
+  featEnabled:  { type: Boolean, default: false },
+  featDays:     { type: Number, default: 1 },
+  featMode:     { type: String, default: 'random' }, // random | best_rated | least_unlocked
+  featPercent:  { type: Number, default: 50 },        // % de passos A MENOS no link em destaque
+  featCode:     { type: String, default: null },
+  featEndsAt:   { type: Date, default: null }
+});
+const GateConfig = mongoose.model('GateConfig', gateConfigSchema);
+
+const GATE_FEATURED_DEFAULT_PERCENT = 50;
+
+// Escolhe o próximo link em destaque (função pura, fácil de testar)
+function chooseFeaturedCode(links, mode, excludeCode, rand = Math.random) {
+  if (!links.length) return null;
+  let pool = links.length > 1 ? links.filter(l => l.code !== excludeCode) : links;
+  const likes = l => (l.likedBy || []).length;
+  if (mode === 'best_rated') {
+    const max = Math.max(...pool.map(likes));
+    pool = pool.filter(l => likes(l) === max);
+  } else if (mode === 'least_unlocked') {
+    const min = Math.min(...pool.map(l => l.clicks || 0));
+    pool = pool.filter(l => (l.clicks || 0) === min);
+  }
+  return pool[Math.floor(rand() * pool.length)].code;
+}
+
+async function rotateFeatured(d) {
+  const links = await GatedLink.find({}, 'code clicks likedBy').lean();
+  d.featCode = chooseFeaturedCode(links, d.featMode || 'random', d.featCode);
+  d.featEndsAt = new Date(Date.now() + (d.featDays || 1) * 24 * 60 * 60 * 1000);
+  await d.save();
+}
+
+let _gateCfg = { at: 0, val: null };
+async function getGateConfigDoc() {
+  let d = await GateConfig.findOne({ key: 'main' });
+  if (!d) {
+    try { d = await GateConfig.create({ key: 'main' }); }
+    catch (e) { d = await GateConfig.findOne({ key: 'main' }); }
+  }
+  return d;
+}
+// Config atual (cache de 5s). Roda o destaque sozinho quando chega ao fim.
+async function getGateConfig(force = false) {
+  if (!force && _gateCfg.val && Date.now() - _gateCfg.at < 5000) return _gateCfg.val;
+  const d = await getGateConfigDoc();
+  if (d.featEnabled && d.featEndsAt && d.featEndsAt.getTime() <= Date.now()) await rotateFeatured(d);
+  const now = Date.now();
+  const val = {
+    event: d.eventEndsAt && d.eventEndsAt.getTime() > now
+      ? { name: d.eventName, factor: d.eventFactor, endsAt: d.eventEndsAt } : null,
+    featured: d.featEnabled
+      ? { code: d.featCode, days: d.featDays, mode: d.featMode, percent: d.featPercent, endsAt: d.featEndsAt } : null
+  };
+  _gateCfg = { at: now, val };
+  return val;
+}
+const invalidateGateConfig = () => { _gateCfg.at = 0; };
+// Roda o destaque ao minuto, mesmo sem ninguém a abrir links
+setInterval(() => { getGateConfig(true).catch(() => {}); }, 60 * 1000).unref();
+
+// Quantos passos este link precisa AGORA (evento e destaque; ganha o que reduz mais).
+// Arredonda, mínimo 1.
+function effectiveSteps(link, cfg) {
+  const full = link.steps.length;
+  let factor = 1;
+  if (cfg && cfg.event) factor = Math.min(factor, cfg.event.factor);
+  if (cfg && cfg.featured && cfg.featured.code && cfg.featured.code === link.code) {
+    factor = Math.min(factor, (100 - cfg.featured.percent) / 100);
+  }
+  return Math.max(1, Math.min(full, Math.round(full * factor)));
+}
+
+// ─── Passe sem anúncios (Robux) ────────────────────────────────────────────
+// Escalões: quanto pagou → quantos links desbloqueia. Para detetar compras
+// automaticamente, põe o ID do gamepass em cada escalão (gamePassId).
+// Também dá para sobrepor tudo com a variável GATE_PASS_TIERS (JSON).
+let GATE_PASS_TIERS = [
+  { robux: 275,  slots: 1,  gamePassId: null },
+  { robux: 500,  slots: 2,  gamePassId: null },
+  { robux: 1000, slots: 5,  gamePassId: null },
+  { robux: 2500, slots: 15, gamePassId: null },
+  { robux: 5000, unlimited: true, gamePassId: null },
+];
+try { if (process.env.GATE_PASS_TIERS) GATE_PASS_TIERS = JSON.parse(process.env.GATE_PASS_TIERS); } catch (e) { console.error('GATE_PASS_TIERS inválido:', e.message); }
+
+const gatePassSchema = new mongoose.Schema({
+  discordId:      { type: String, required: true, unique: true },
+  purchases:      { type: [{ robux: Number, passId: { type: String, default: '' }, source: String, by: String, at: Date }], default: [] },
+  spentCodes:     { type: [String], default: [] }, // links que gastaram 1 slot
+  unlockedCodes:  { type: [String], default: [] }, // todos os links desbloqueados com o passe
+  revokedPassIds: { type: [String], default: [] }, // gamepasses que não voltam a ser creditados (reembolso)
+  createdAt:      { type: Date, default: Date.now }
+});
+const GatePass = mongoose.model('GatePass', gatePassSchema);
+
+const gateRobloxSchema = new mongoose.Schema({
+  discordId:       { type: String, required: true, unique: true },
+  robloxId:        { type: String, default: undefined },
+  robloxName:      { type: String, default: '' },
+  verifiedAt:      { type: Date, default: null },
+  pendingCode:     { type: String, default: null },
+  pendingRobloxId: { type: String, default: null },
+  pendingName:     { type: String, default: '' },
+  pendingAt:       { type: Date, default: null }
+});
+gateRobloxSchema.index({ robloxId: 1 }, { unique: true, partialFilterExpression: { robloxId: { $type: 'string' } } });
+const GateRoblox = mongoose.model('GateRoblox', gateRobloxSchema);
+
+// Soma slots/ilimitado a partir das compras (função pura)
+function computePassTotals(purchases) {
+  let unlimited = false, slots = 0;
+  for (const p of purchases || []) {
+    const t = GATE_PASS_TIERS.find(x => x.robux === p.robux);
+    if (!t) continue;
+    if (t.unlimited) unlimited = true; else slots += t.slots || 0;
+  }
+  return { unlimited, slots };
+}
+
+async function buildPassData(discordId) {
+  const [pass, rb] = await Promise.all([
+    GatePass.findOne({ discordId }).lean(),
+    GateRoblox.findOne({ discordId, verifiedAt: { $ne: null } }).lean()
+  ]);
+  const { unlimited, slots } = computePassTotals(pass && pass.purchases);
+  const used = pass ? pass.spentCodes.length : 0;
+  return {
+    unlimited, slots, used, remaining: Math.max(0, slots - used),
+    tiers: GATE_PASS_TIERS.map(t => ({ robux: t.robux, slots: t.slots || 0, unlimited: !!t.unlimited, gamePassId: t.gamePassId || null })),
+    robloxName: rb ? rb.robloxName : null
+  };
+}
+
+// ─── Roblox (só leitura de APIs públicas) ──────────────────────────────────
+function httpsJson(method, urlStr, body) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const payload = body ? JSON.stringify(body) : null;
+    const req = https.request({
+      method, hostname: u.hostname, path: u.pathname + u.search, timeout: 8000,
+      headers: {
+        Accept: 'application/json', 'User-Agent': 'RBXLSkinGallery/1.0',
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {})
+      }
+    }, (resp) => {
+      let data = '';
+      resp.on('data', (c) => { data += c; if (data.length > 1e6) req.destroy(); });
+      resp.on('end', () => { let json = null; try { json = JSON.parse(data); } catch {} resolve({ status: resp.statusCode, json }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('Roblox timeout')));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+async function robloxLookupUser(username) {
+  const r = await httpsJson('POST', 'https://users.roblox.com/v1/usernames/users', { usernames: [username], excludeBannedUsers: true });
+  const u = r.json && r.json.data && r.json.data[0];
+  return u ? { id: String(u.id), name: u.name } : null;
+}
+async function robloxDescription(robloxId) {
+  const r = await httpsJson('GET', `https://users.roblox.com/v1/users/${encodeURIComponent(robloxId)}`);
+  return (r.json && r.json.description) || '';
+}
+// 'yes' | 'no' | 'private' | 'error'
+async function robloxOwnsGamePass(robloxId, passId) {
+  const r = await httpsJson('GET', `https://inventory.roblox.com/v1/users/${encodeURIComponent(robloxId)}/items/GamePass/${encodeURIComponent(passId)}`);
+  if (r.status === 200) return r.json && Array.isArray(r.json.data) && r.json.data.length > 0 ? 'yes' : 'no';
+  if (r.status === 403) return 'private';
+  return 'error';
+}
+async function syncRobloxPurchases(discordId) {
+  const rb = await GateRoblox.findOne({ discordId, verifiedAt: { $ne: null } }).lean();
+  if (!rb) return { linked: false, credited: [], private: false };
+  const pass = await GatePass.findOne({ discordId }).lean();
+  const have = new Set(((pass && pass.purchases) || []).map(p => p.passId).filter(Boolean));
+  const revoked = new Set((pass && pass.revokedPassIds) || []);
+  const credited = []; let priv = false;
+  for (const t of GATE_PASS_TIERS) {
+    if (!t.gamePassId) continue;
+    const pid = String(t.gamePassId);
+    if (have.has(pid) || revoked.has(pid)) continue;
+    const own = await robloxOwnsGamePass(rb.robloxId, pid);
+    if (own === 'private') { priv = true; break; }
+    if (own === 'yes') {
+      await GatePass.updateOne({ discordId }, { $push: { purchases: { robux: t.robux, passId: pid, source: 'roblox', at: new Date() } } }, { upsert: true });
+      credited.push(t.robux);
+    }
+  }
+  return { linked: true, robloxName: rb.robloxName, private: priv, credited };
+}
+
 // Progresso de cada visitante (por sessão) num gated link
 const gatedProgressSchema = new mongoose.Schema({
   code:          { type: String, required: true },
@@ -322,6 +621,7 @@ const gatedProgressSchema = new mongoose.Schema({
   pendingIp:     { type: String, default: null }, // IP of whoever clicked "Continue" — used as a safety net if the cookie gets lost on the round trip to Linkvertise
   discordId:     { type: String, default: null }, // Discord account (GateAccount) this progress is linked to, so it shows up on the profile page
   revealedAt:    { type: Date, default: null },
+  viaPass:       { type: Boolean, default: false }, // desbloqueado com o passe de Robux (não conta no ranking)
   updatedAt:     { type: Date, default: Date.now }
 });
 // Um progresso por (link, conta Discord). Só se aplica a documentos com discordId.
@@ -385,10 +685,15 @@ const LINKVERTISE_ID = 3040044; // ID Linkvertise fixo do dono do site
 
 // Reads the login cookie, returns the account (or null). Doesn't end the
 // response — the caller decides what to do if it comes back null.
+const GATE_SESSION_MAX_IDLE_MS = 90 * 24 * 60 * 60 * 1000; // sessão expira após 90 dias sem uso
 async function getGateAccount(req) {
   const token = req.cookies && req.cookies[GATE_TOKEN_COOKIE];
-  if (!token) return null;
+  if (!token || typeof token !== 'string') return null;
   const account = await GateAccount.findOne({ sessionToken: token });
+  if (!account) return null;
+  const idle = Date.now() - new Date(account.lastSeen || 0).getTime();
+  if (idle > GATE_SESSION_MAX_IDLE_MS) return null;
+  if (idle > 60 * 60 * 1000) GateAccount.updateOne({ _id: account._id }, { lastSeen: new Date() }).catch(() => {});
   return account;
 }
 
@@ -1088,10 +1393,20 @@ app.get('/api/photos/:id/image', async (req, res) => {
 // POST /api/skins/:id/photos — upload a photo (max 2 per person per skin)
 // Esta rota tem um limite de corpo maior do que o padrão porque as fotos
 // vão em base64 — uma imagem de 2MB em base64 ocupa ~2.8MB de texto.
+function matchesImageMagic(data, mime) {
+  let head;
+  try { head = Buffer.from(String(data).replace(/^data:[^,]*,/, '').slice(0, 64), 'base64'); } catch { return false; }
+  if (head.length < 12) return false;
+  if (mime === 'image/png')  return head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (mime === 'image/jpeg') return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  if (mime === 'image/webp') return head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
+  return false;
+}
+
 app.post('/api/skins/:id/photos', express.json({ limit: '4mb' }), async (req, res) => {
   const sid = getSession(req, res);
-  const { imageData, mimeType } = req.body;
-  if (!imageData) return res.status(400).json({ error: 'No image data' });
+  const { imageData, mimeType } = req.body || {};
+  if (!imageData || typeof imageData !== 'string' || typeof mimeType !== 'string') return res.status(400).json({ error: 'No image data' });
   if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) {
     return res.status(400).json({ error: 'Only JPEG, PNG or WebP allowed' });
   }
@@ -1099,8 +1414,12 @@ app.post('/api/skins/:id/photos', express.json({ limit: '4mb' }), async (req, re
   if (imageData.length > 2.8 * 1024 * 1024) {
     return res.status(400).json({ error: 'Image too large (max 2MB)' });
   }
+  // O conteúdo tem de ser mesmo uma imagem do tipo declarado (não só o rótulo)
+  if (!matchesImageMagic(imageData, mimeType)) {
+    return res.status(400).json({ error: 'The file is not a valid JPEG, PNG or WebP image' });
+  }
   // Check skin exists
-  const skin = await Skin.findOne({ id: req.params.id });
+  const skin = await Skin.findOne({ id: String(req.params.id) });
   if (!skin) return res.status(404).json({ error: 'Skin not found' });
   // Max 2 photos per person per skin
   const existing = await Photo.countDocuments({ skinId: req.params.id, sessionId: sid });
@@ -1244,40 +1563,80 @@ app.post('/api/media/:id/track', async (req, res) => {
 });
 
 // ─── Admin middleware ────────────────────────────────────────
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'rbxladmin2024';
-const ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'muda-esta-chave-no-env-admin';
+// Sem password/segredo por defeito: se faltarem no ambiente, gera valores
+// aleatórios para esta execução e avisa nos logs (nunca usa valores públicos).
+const OLD_DEFAULT_PW = 'rbxladmin2024';
+const OLD_DEFAULT_SECRET = 'muda-esta-chave-no-env-admin';
+let ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+if (!ADMIN_PASSWORD || ADMIN_PASSWORD === OLD_DEFAULT_PW || ADMIN_PASSWORD.length < 8) {
+  ADMIN_PASSWORD = crypto.randomBytes(12).toString('base64url');
+  console.error('⚠️  ADMIN_PASSWORD em falta, fraca ou igual à antiga por defeito. Define uma no ambiente!');
+  console.error(`⚠️  Password temporária de admin (só para esta execução): ${ADMIN_PASSWORD}`);
+}
+let ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || '';
+if (!ADMIN_JWT_SECRET || ADMIN_JWT_SECRET === OLD_DEFAULT_SECRET || ADMIN_JWT_SECRET.length < 32) {
+  ADMIN_JWT_SECRET = crypto.randomBytes(48).toString('hex');
+  console.error('⚠️  ADMIN_JWT_SECRET em falta ou fraco (mín. 32 caracteres). A usar um segredo aleatório — as sessões de admin caem em cada reinício.');
+}
 const ADMIN_COOKIE = 'rbxl_admin_token';
 const ADMIN_COOKIE_OPTS = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'lax',
+  secure: IS_HTTPS,
+  sameSite: 'strict',
   maxAge: 8 * 60 * 60 * 1000, // 8 horas
 };
 
-// Gera um token JWT de sessão de admin (sem a password dentro)
-function gerarTokenAdmin() {
-  return jwt.sign({ admin: true, iat: Date.now() }, ADMIN_JWT_SECRET, { expiresIn: '8h' });
+// Comparação em tempo constante (compara hashes, por isso não revela o tamanho)
+const sha256 = (v) => crypto.createHash('sha256').update(String(v == null ? '' : v)).digest();
+const safeEqual = (a, b) => crypto.timingSafeEqual(sha256(a), sha256(b));
+
+// Anti força-bruta: máx. 10 falhas por IP por hora (login E header x-admin-pw).
+const loginFailed = new Map(); // ip -> { count, resetAt }
+const MAX_LOGIN_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 60 * 60 * 1000;
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, r] of loginFailed) if (r.resetAt <= now) loginFailed.delete(ip);
+}, 10 * 60 * 1000).unref();
+function adminLockedMinutes(ip) {
+  const r = loginFailed.get(ip);
+  if (r && Date.now() < r.resetAt && r.count >= MAX_LOGIN_ATTEMPTS) return Math.ceil((r.resetAt - Date.now()) / 60000);
+  return 0;
+}
+function adminRegisterFailure(ip) {
+  const now = Date.now();
+  let r = loginFailed.get(ip);
+  if (!r || now >= r.resetAt) r = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+  r.count++;
+  loginFailed.set(ip, r);
 }
 
-// Middleware: verifica o cookie de sessão de admin em vez de ler a password do header
+// Gera um token JWT de sessão de admin (sem a password dentro).
+// (Antes o payload tinha iat em milissegundos, o que fazia o token expirar
+// só no ano 58819. Agora expira mesmo ao fim de 8h.)
+function gerarTokenAdmin() {
+  return jwt.sign({ admin: true }, ADMIN_JWT_SECRET, { expiresIn: '8h', algorithm: 'HS256' });
+}
+
+// O header x-admin-pw é legado. Podes desligá-lo com ADMIN_ALLOW_HEADER=false.
+const ADMIN_ALLOW_HEADER = process.env.ADMIN_ALLOW_HEADER !== 'false';
+
 function adminAuth(req, res, next) {
-  // Suporte de retrocompatibilidade: aceita ainda x-admin-pw durante a transição,
-  // mas via comparação em tempo constante para evitar timing attacks
+  const ip = getClientIp(req);
   const pwHeader = req.headers['x-admin-pw'];
   if (pwHeader) {
-    const expectedBuf = Buffer.from(ADMIN_PASSWORD);
-    const actualBuf   = Buffer.from(pwHeader.length === ADMIN_PASSWORD.length ? pwHeader : '\0'.repeat(ADMIN_PASSWORD.length));
-    if (expectedBuf.length === actualBuf.length && require('crypto').timingSafeEqual(expectedBuf, actualBuf)) {
-      return next();
-    }
+    if (!ADMIN_ALLOW_HEADER) return res.status(401).json({ error: 'Unauthorized' });
+    const locked = adminLockedMinutes(ip);
+    if (locked) return res.status(429).json({ error: `Too many failed attempts. Try again in ${locked} minute(s).` });
+    if (safeEqual(pwHeader, ADMIN_PASSWORD)) return next();
+    adminRegisterFailure(ip);
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  // Caminho principal: cookie de sessão JWT
   const token = req.cookies?.[ADMIN_COOKIE];
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
   try {
-    jwt.verify(token, ADMIN_JWT_SECRET);
+    jwt.verify(token, ADMIN_JWT_SECRET, { algorithms: ['HS256'] });
     next();
   } catch {
     res.clearCookie(ADMIN_COOKIE);
@@ -1286,42 +1645,19 @@ function adminAuth(req, res, next) {
 }
 
 // ─── Admin: Login ────────────────────────────────────────────
-// Proteção de força bruta: máximo 10 tentativas falhadas por IP por hora.
-// Guardado em memória — reinicia quando o servidor reinicia, o que é aceitável
-// (não precisamos de persistência para isto, e evita uma dependência extra).
-const loginFailed = new Map(); // ip -> { count, resetAt }
-const MAX_LOGIN_ATTEMPTS = 10;
-const LOGIN_WINDOW_MS = 60 * 60 * 1000; // 1 hora
-
 app.post('/api/admin/login', (req, res) => {
   const ip = getClientIp(req);
-  const agora = Date.now();
-  const registo = loginFailed.get(ip);
+  const locked = adminLockedMinutes(ip);
+  if (locked) return res.status(429).json({ error: `Too many failed attempts. Try again in ${locked} minute(s).` });
 
-  if (registo) {
-    if (agora < registo.resetAt && registo.count >= MAX_LOGIN_ATTEMPTS) {
-      const minutosRestantes = Math.ceil((registo.resetAt - agora) / 60000);
-      return res.status(429).json({ error: `Too many failed attempts. Try again in ${minutosRestantes} minute(s).` });
-    }
-    if (agora >= registo.resetAt) loginFailed.delete(ip);
-  }
-
-  const { password } = req.body;
-  const expectedBuf = Buffer.from(ADMIN_PASSWORD);
-  const actualBuf   = Buffer.from((password || '').length === ADMIN_PASSWORD.length ? (password || '') : '\0'.repeat(ADMIN_PASSWORD.length));
-  const correta = expectedBuf.length === actualBuf.length && require('crypto').timingSafeEqual(expectedBuf, actualBuf);
-
-  if (!correta) {
-    const entrada = loginFailed.get(ip) || { count: 0, resetAt: agora + LOGIN_WINDOW_MS };
-    entrada.count++;
-    loginFailed.set(ip, entrada);
+  const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+  if (!password || !safeEqual(password, ADMIN_PASSWORD)) {
+    adminRegisterFailure(ip);
     return res.status(401).json({ error: 'Wrong password' });
   }
 
-  // Login bem-sucedido — limpar tentativas falhadas deste IP
   loginFailed.delete(ip);
-  const token = gerarTokenAdmin();
-  res.cookie(ADMIN_COOKIE, token, ADMIN_COOKIE_OPTS);
+  res.cookie(ADMIN_COOKIE, gerarTokenAdmin(), ADMIN_COOKIE_OPTS);
   res.json({ success: true });
 });
 
@@ -1582,8 +1918,8 @@ app.get('/api/admin/premium/search', adminAuth, async (req, res) => {
   const users = await PartnerUser.find({
     $or: [
       { discordId: q },
-      { discordTag: { $regex: q, $options: 'i' } },
-      { displayName: { $regex: q, $options: 'i' } }
+      { discordTag: { $regex: escapeRegex(String(q)), $options: 'i' } },
+      { displayName: { $regex: escapeRegex(String(q)), $options: 'i' } }
     ]
   }).limit(10).lean();
   res.json(users.map(u => ({ id: u.id, discordId: u.discordId, discordTag: u.discordTag, displayName: u.displayName, avatar: u.avatar, isPremium: u.isPremium, premiumUntil: u.premiumUntil })));
@@ -1596,8 +1932,8 @@ app.post('/api/admin/premium/:discordId', adminAuth, async (req, res) => {
   const query = req.params.discordId;
   // Try discordId first, then discordTag (username#1234 or username), then displayName
   const user = await PartnerUser.findOne({ discordId: query })
-    || await PartnerUser.findOne({ discordTag: { $regex: new RegExp('^' + query, 'i') } })
-    || await PartnerUser.findOne({ displayName: { $regex: new RegExp('^' + query + '$', 'i') } });
+    || await PartnerUser.findOne({ discordTag: { $regex: new RegExp('^' + escapeRegex(String(query)), 'i') } })
+    || await PartnerUser.findOne({ displayName: { $regex: new RegExp('^' + escapeRegex(String(query)) + '$', 'i') } });
   if (!user) return res.status(404).json({ error: 'User not found. Try their Discord ID (numbers only), Discord tag, or display name.' });
   const base = (user.premiumUntil && new Date(user.premiumUntil) > new Date())
     ? new Date(user.premiumUntil) : new Date();
@@ -1794,6 +2130,7 @@ app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
   if (!targetUrl || typeof targetUrl !== 'string' || !targetUrl.trim()) {
     return res.status(400).json({ error: 'targetUrl em falta' });
   }
+  if (!/^https?:\/\//i.test(targetUrl.trim())) return res.status(400).json({ error: 'O link tem de começar por http:// ou https://' });
   const stepCount = validStepCount(req.body.stepCount);
   if (!stepCount) return res.status(400).json({ error: 'O número de passos tem de ser entre 1 e 20' });
   try {
@@ -1847,16 +2184,255 @@ async function storeGatedImageFromDataUrl(code, dataUrl) {
   await GatedLink.updateOne({ code }, { $set: { hasImage: true }, $inc: { imageVersion: 1 } });
 }
 
-function botView(l) {
+function botView(l, cfg) {
+  const feat = !!(cfg.featured && cfg.featured.code === l.code);
   return {
-    code: l.code, name: l.name || l.label || '', steps: l.steps.length, clicks: l.clicks || 0,
-    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0, url: `${SITE_URL}/l/${l.code}`
+    code: l.code, name: l.name || l.label || '',
+    steps: effectiveSteps(l, cfg), fullSteps: l.steps.length,
+    clicks: l.clicks || 0, likes: (l.likedBy || []).length,
+    featured: feat, featuredEndsAt: feat ? cfg.featured.endsAt : null,
+    hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0,
+    url: `${SITE_URL}/l/${l.code}`, createdAt: l.createdAt
   };
 }
 
 app.get('/api/bot/gated-links', botAuth, async (req, res) => {
-  const items = await GatedLink.find().sort({ createdAt: -1 }).lean();
-  res.json(items.map(botView));
+  const [items, cfg] = await Promise.all([GatedLink.find().sort({ createdAt: -1 }).lean(), getGateConfig()]);
+  res.json(items.map(l => botView(l, cfg)));
+});
+
+const DISCORD_ID_RE = /^\d{5,25}$/;
+app.param('discordId', (req, res, next, val) => DISCORD_ID_RE.test(String(val)) ? next() : res.status(400).json({ error: 'Invalid Discord id' }));
+const bodyDiscordId = (req) => { const v = String((req.body && req.body.discordId) || ''); return DISCORD_ID_RE.test(v) ? v : null; };
+
+// ── Evento: todos os links precisam de uma fração dos passos durante X horas ──
+app.get('/api/bot/gate-event', botAuth, async (req, res) => {
+  const cfg = await getGateConfig(true);
+  res.json(cfg.event ? { active: true, ...cfg.event } : { active: false });
+});
+app.post('/api/bot/gate-event', botAuth, async (req, res) => {
+  const hours = Number(req.body && req.body.hours);
+  const factor = Number(req.body && req.body.factor);
+  const name = String((req.body && req.body.name) || 'Event').trim().slice(0, 60) || 'Event';
+  if (!(hours >= 0.1 && hours <= 720)) return res.status(400).json({ error: 'hours has to be between 0.1 and 720' });
+  if (!(factor >= 0.05 && factor <= 0.99)) return res.status(400).json({ error: 'The reduction has to be between 1% and 95%' });
+  const d = await getGateConfigDoc();
+  d.eventName = name; d.eventFactor = factor; d.eventEndsAt = new Date(Date.now() + hours * 3600 * 1000);
+  await d.save();
+  invalidateGateConfig();
+  res.json({ active: true, name, factor, endsAt: d.eventEndsAt });
+});
+app.delete('/api/bot/gate-event', botAuth, async (req, res) => {
+  const d = await getGateConfigDoc();
+  const was = !!(d.eventEndsAt && d.eventEndsAt.getTime() > Date.now());
+  d.eventEndsAt = null;
+  await d.save();
+  invalidateGateConfig();
+  res.json({ ended: was });
+});
+
+// ── Destaque: 1 link aleatório (ou por critério) com X% menos passos, muda de X em X dias ──
+function featuredView(d) {
+  return { enabled: true, code: d.featCode, days: d.featDays, mode: d.featMode, percent: d.featPercent, endsAt: d.featEndsAt };
+}
+app.get('/api/bot/gate-featured', botAuth, async (req, res) => {
+  await getGateConfig(true); // roda se já tiver expirado
+  const d = await getGateConfigDoc();
+  res.json(d.featEnabled ? featuredView(d) : { enabled: false });
+});
+app.post('/api/bot/gate-featured', botAuth, async (req, res) => {
+  const days = parseInt(req.body && req.body.days, 10);
+  const mode = ['random', 'best_rated', 'least_unlocked'].includes(req.body && req.body.mode) ? req.body.mode : 'random';
+  const percent = req.body && req.body.percent != null ? parseInt(req.body.percent, 10) : GATE_FEATURED_DEFAULT_PERCENT;
+  if (!(days >= 1 && days <= 90)) return res.status(400).json({ error: 'days has to be between 1 and 90' });
+  if (!(percent >= 1 && percent <= 95)) return res.status(400).json({ error: 'percent has to be between 1 and 95' });
+  if (!(await GatedLink.exists({}))) return res.status(400).json({ error: 'There are no links yet.' });
+  const d = await getGateConfigDoc();
+  d.featEnabled = true; d.featDays = days; d.featMode = mode; d.featPercent = percent;
+  await rotateFeatured(d);
+  invalidateGateConfig();
+  res.json(featuredView(d));
+});
+app.post('/api/bot/gate-featured/rotate', botAuth, async (req, res) => {
+  const d = await getGateConfigDoc();
+  if (!d.featEnabled) return res.status(409).json({ error: 'not_enabled' });
+  await rotateFeatured(d);
+  invalidateGateConfig();
+  res.json(featuredView(d));
+});
+app.delete('/api/bot/gate-featured', botAuth, async (req, res) => {
+  const d = await getGateConfigDoc();
+  const was = d.featEnabled;
+  d.featEnabled = false; d.featCode = null; d.featEndsAt = null;
+  await d.save();
+  invalidateGateConfig();
+  res.json({ disabled: !!was });
+});
+
+// ── Likes e "já desbloqueou?" ──
+async function isUnlockedFor(link, discordId, cfg) {
+  const prog = await GatedProgress.findOne({ code: link.code, discordId }).lean();
+  return !!(prog && (prog.revealedAt || prog.completedSteps >= effectiveSteps(link, cfg)));
+}
+app.get('/api/bot/gated-links/:code/me', botAuth, async (req, res) => {
+  const discordId = String(req.query.discordId || '');
+  if (!DISCORD_ID_RE.test(discordId)) return res.status(400).json({ error: 'Invalid Discord id' });
+  const link = await GatedLink.findOne({ code: req.params.code }).lean();
+  if (!link) return res.status(404).json({ error: 'Link not found' });
+  const cfg = await getGateConfig();
+  res.json({
+    liked: (link.likedBy || []).includes(discordId),
+    unlocked: await isUnlockedFor(link, discordId, cfg),
+    likes: (link.likedBy || []).length
+  });
+});
+app.post('/api/bot/gated-links/:code/like', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  const link = await GatedLink.findOne({ code: req.params.code }).lean();
+  if (!link) return res.status(404).json({ error: 'Link not found' });
+  const liked = (link.likedBy || []).includes(discordId);
+  if (liked) {
+    await GatedLink.updateOne({ code: link.code }, { $pull: { likedBy: discordId } });
+  } else {
+    if (!(await isUnlockedFor(link, discordId, await getGateConfig()))) return res.status(403).json({ error: 'not_unlocked' });
+    await GatedLink.updateOne({ code: link.code }, { $addToSet: { likedBy: discordId } });
+  }
+  const fresh = await GatedLink.findOne({ code: link.code }, 'likedBy').lean();
+  res.json({ liked: !liked, likes: (fresh.likedBy || []).length });
+});
+
+// ── Ranking: quem mais desbloqueou (só desbloqueios feitos no site com Discord) ──
+app.get('/api/bot/gate-top', botAuth, async (req, res) => {
+  const period = ['all', 'week', 'month'].includes(req.query.period) ? req.query.period : 'all';
+  const revealed = { $ne: null };
+  if (period !== 'all') revealed.$gte = new Date(Date.now() - (period === 'week' ? 7 : 30) * 24 * 60 * 60 * 1000);
+  const rows = await GatedProgress.aggregate([
+    { $match: { discordId: { $ne: null }, viaPass: { $ne: true }, revealedAt: revealed } },
+    { $group: { _id: '$discordId', count: { $sum: 1 } } },
+    { $sort: { count: -1, _id: 1 } },
+    { $limit: 5000 }
+  ]);
+  const ranked = rows.map(r => ({ discordId: r._id, count: r.count, rank: 1 + rows.filter(o => o.count > r.count).length }));
+  const me = String(req.query.discordId || '');
+  const mine = ranked.find(r => r.discordId === me);
+  res.json({ top: ranked.slice(0, 10), mine: mine ? { rank: mine.rank, count: mine.count } : null });
+});
+
+// ── Passe sem anúncios ──
+app.get('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
+  res.json(await buildPassData(req.params.discordId));
+});
+app.post('/api/bot/gate-pass/grant', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  const robux = parseInt(req.body && req.body.robux, 10);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  if (!GATE_PASS_TIERS.some(t => t.robux === robux)) {
+    return res.status(400).json({ error: `No pass costs ${robux} Robux. Valid: ${GATE_PASS_TIERS.map(t => t.robux).join(', ')}` });
+  }
+  await GatePass.updateOne({ discordId }, {
+    $push: { purchases: { robux, passId: '', source: 'grant', by: String((req.body && req.body.by) || ''), at: new Date() } }
+  }, { upsert: true });
+  res.json(await buildPassData(discordId));
+});
+app.delete('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
+  const discordId = req.params.discordId;
+  const pass = await GatePass.findOne({ discordId }).lean();
+  if (!pass || !pass.purchases.length) return res.json({ removed: false });
+  // gamepasses comprados no Roblox não voltam a ser creditados (reembolso/engano)
+  const robloxIds = pass.purchases.filter(p => p.source === 'roblox' && p.passId).map(p => p.passId);
+  await GatePass.updateOne({ discordId }, {
+    $set: { purchases: [], spentCodes: [], unlockedCodes: [] },
+    $addToSet: { revokedPassIds: { $each: robloxIds } }
+  });
+  res.json({ removed: true });
+});
+app.post('/api/bot/gate-pass/sync', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  let sync;
+  try { sync = await syncRobloxPurchases(discordId); }
+  catch (e) { return res.status(502).json({ error: 'Could not reach Roblox right now' }); }
+  res.json({ ...(await buildPassData(discordId)), sync });
+});
+
+// Desbloquear um link com o passe (gasta 1 slot; "ilimitado" não gasta; já desbloqueado não gasta)
+app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  const link = await GatedLink.findOne({ code: req.params.code });
+  if (!link) return res.status(404).json({ error: 'Link not found' });
+  const cfg = await getGateConfig();
+
+  if (await isUnlockedFor(link, discordId, cfg)) {
+    const d = await buildPassData(discordId);
+    return res.json({ targetUrl: link.targetUrl, spent: false, unlimited: d.unlimited, remaining: d.remaining });
+  }
+
+  const data = await buildPassData(discordId);
+  if (!data.unlimited && data.remaining <= 0) return res.status(403).json({ error: 'no_slots', ...data });
+
+  let spent = false;
+  if (!data.unlimited) {
+    // atómico: não deixa gastar mais slots do que os que tem (cliques em simultâneo)
+    const r = await GatePass.updateOne(
+      { discordId, $expr: { $lt: [{ $size: '$spentCodes' }, data.slots] }, spentCodes: { $ne: link.code } },
+      { $addToSet: { spentCodes: link.code, unlockedCodes: link.code } }
+    );
+    if (!r.modifiedCount) return res.status(403).json({ error: 'no_slots', ...(await buildPassData(discordId)) });
+    spent = true;
+  } else {
+    await GatePass.updateOne({ discordId }, { $addToSet: { unlockedCodes: link.code } });
+  }
+
+  await GatedProgress.findOneAndUpdate(
+    { code: link.code, discordId },
+    { $set: { revealedAt: new Date(), viaPass: true, updatedAt: new Date() }, $setOnInsert: { sessionId: 'pass-' + discordId, completedSteps: 0 } },
+    { upsert: true }
+  );
+  await GatedLink.updateOne({ code: link.code }, { $inc: { clicks: 1 } });
+  const after = await buildPassData(discordId);
+  res.json({ targetUrl: link.targetUrl, spent, unlimited: after.unlimited, remaining: after.remaining });
+});
+
+// ── Ligar a conta Roblox (prova: código na descrição do perfil) ──
+const ROBLOX_CODE_MINUTES = 15;
+app.post('/api/bot/roblox/start', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  const username = String((req.body && req.body.username) || '').trim();
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return res.status(400).json({ error: 'That is not a valid Roblox username.' });
+  if (await GateRoblox.exists({ discordId, verifiedAt: { $ne: null } })) return res.status(409).json({ error: 'already_linked' });
+  let user;
+  try { user = await robloxLookupUser(username); }
+  catch (e) { return res.status(502).json({ error: 'Could not reach Roblox right now. Try again in a minute.' }); }
+  if (!user) return res.status(404).json({ error: 'Roblox user not found. Check the username.' });
+  if (await GateRoblox.exists({ robloxId: user.id, discordId: { $ne: discordId } })) return res.status(409).json({ error: 'roblox_taken' });
+  const code = 'verify-' + crypto.randomBytes(4).toString('hex');
+  await GateRoblox.updateOne({ discordId }, {
+    $set: { pendingCode: code, pendingRobloxId: user.id, pendingName: user.name, pendingAt: new Date() }
+  }, { upsert: true });
+  res.json({ robloxName: user.name, code, expiresInMinutes: ROBLOX_CODE_MINUTES });
+});
+app.post('/api/bot/roblox/verify', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  const rb = await GateRoblox.findOne({ discordId });
+  const fresh = rb && rb.pendingCode && rb.pendingAt && (Date.now() - rb.pendingAt.getTime()) <= ROBLOX_CODE_MINUTES * 60 * 1000;
+  if (!fresh) return res.status(400).json({ error: rb && rb.pendingCode ? 'The code expired. Run /link-roblox again.' : 'no_pending' });
+  let desc;
+  try { desc = await robloxDescription(rb.pendingRobloxId); }
+  catch (e) { return res.status(502).json({ error: 'Could not reach Roblox right now. Try again in a minute.' }); }
+  if (!desc.toLowerCase().includes(rb.pendingCode.toLowerCase())) {
+    return res.status(400).json({ error: 'code_not_found', robloxName: rb.pendingName, code: rb.pendingCode });
+  }
+  if (await GateRoblox.exists({ robloxId: rb.pendingRobloxId, discordId: { $ne: discordId } })) return res.status(409).json({ error: 'roblox_taken' });
+  rb.robloxId = rb.pendingRobloxId; rb.robloxName = rb.pendingName; rb.verifiedAt = new Date();
+  rb.pendingCode = null; rb.pendingRobloxId = null; rb.pendingName = ''; rb.pendingAt = null;
+  await rb.save();
+  let sync;
+  try { sync = await syncRobloxPurchases(discordId); } catch (e) { sync = { linked: true, robloxName: rb.robloxName, credited: [], private: false }; }
+  res.json({ ...(await buildPassData(discordId)), robloxName: rb.robloxName, sync });
 });
 
 // Foto pública do link (usada pelo painel do Discord)
@@ -1879,6 +2455,28 @@ app.delete('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
 // Janela de tempo em que um "pending" (cliquei em avançar) ainda é válido
 // para ser confirmado quando o Linkvertise redireciona de volta.
 const GATE_PENDING_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 horas
+// Tempo mínimo entre clicar em "continuar" e voltar do Linkvertise. Quem salta o
+// Linkvertise abrindo o /confirm diretamente volta em milissegundos.
+const GATE_MIN_STEP_MS = Math.max(0, parseInt(process.env.GATE_MIN_STEP_SECONDS || '8', 10) || 0) * 1000;
+
+// Anti-bypass oficial do Linkvertise (opcional). Ativa-o com a "Use anti-bypassing"
+// nas definições da tua conta Linkvertise e define LINKVERTISE_ANTIBYPASS_TOKEN.
+// O Linkvertise acrescenta ?hash=... ao destino; aqui confirma-se que o hash é válido.
+const LV_ANTIBYPASS_TOKEN = process.env.LINKVERTISE_ANTIBYPASS_TOKEN || '';
+function verifyLinkvertiseHash(hash) {
+  return new Promise((resolve) => {
+    const h = String(hash || '');
+    if (!h || h.length > 300) return resolve(false);
+    const url = `https://publisher.linkvertise.com/api/v1/anti_bypassing?token=${encodeURIComponent(LV_ANTIBYPASS_TOKEN)}&hash=${encodeURIComponent(h)}`;
+    const r = https.get(url, { timeout: 6000 }, (resp) => {
+      let body = '';
+      resp.on('data', (c) => { body += c; if (body.length > 200) r.destroy(); });
+      resp.on('end', () => resolve(body.trim().toLowerCase() === 'true'));
+    });
+    r.on('timeout', () => { r.destroy(); resolve(false); });
+    r.on('error', () => resolve(false));
+  });
+}
 
 // Login com Discord é OBRIGATÓRIO para fazer os passos. O progresso fica
 // guardado na conta Discord (não no browser), por isso não se perde ao mudar
@@ -1936,12 +2534,17 @@ app.get('/api/gate/:code/status', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code }).lean();
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
+  const cfg = await getGateConfig();
+  const total = effectiveSteps(link, cfg);
   res.json({
     label: link.label,
     name: link.name || '',
-    totalSteps: link.steps.length,
+    totalSteps: total,
+    fullSteps: link.steps.length,
+    event: cfg.event ? { name: cfg.event.name, endsAt: cfg.event.endsAt } : null,
+    featured: !!(cfg.featured && cfg.featured.code === link.code),
     completedSteps: prog.completedSteps,
-    done: prog.completedSteps >= link.steps.length,
+    done: prog.completedSteps >= total,
     revealed: !!prog.revealedAt
   });
 });
@@ -1956,7 +2559,7 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   const n = parseInt(req.params.n, 10);
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
 
-  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > link.steps.length) {
+  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > effectiveSteps(link, await getGateConfig())) {
     return res.redirect('/l/' + req.params.code);
   }
 
@@ -1994,7 +2597,7 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   const fail = (msg) => res.status(403).send(
     `<!doctype html><meta charset="utf-8"><body style="background:#0d0d1a;color:#e8e8ff;font-family:sans-serif;padding:40px;text-align:center">
       <h2>${msg}</h2>
-      <p><a href="/l/${code}" style="color:#7289da">Voltar e tentar novamente</a></p>
+      <p><a href="/l/${encodeURIComponent(code)}" style="color:#7289da">Voltar e tentar novamente</a></p>
     </body>`
   );
 
@@ -2003,10 +2606,20 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   if (!prog.pendingAt || (Date.now() - prog.pendingAt.getTime()) > GATE_PENDING_WINDOW_MS) {
     return fail('Este passo expirou. Volta a tentar.');
   }
-  // Verificação de referrer: o Linkvertise deve ter sido a origem do redirect.
-  const referer = (req.get('referer') || '').toLowerCase();
-  if (referer && !referer.includes('linkvertise') && !referer.includes('link-to.net')) {
-    return fail('Não passaste pelo Linkvertise. Usa o botão da página.');
+  if ((Date.now() - prog.pendingAt.getTime()) < GATE_MIN_STEP_MS) {
+    return fail('Foste demasiado rápido. Completa o passo no Linkvertise e tenta outra vez.');
+  }
+  if (LV_ANTIBYPASS_TOKEN) {
+    // Com o anti-bypass ligado, o hash do Linkvertise é obrigatório e vale mais que o referrer
+    if (!(await verifyLinkvertiseHash(req.query.hash))) {
+      return fail('Não foi possível validar o passo no Linkvertise. Volta a tentar.');
+    }
+  } else {
+    // Verificação de referrer: o Linkvertise deve ter sido a origem do redirect.
+    const referer = (req.get('referer') || '').toLowerCase();
+    if (referer && !referer.includes('linkvertise') && !referer.includes('link-to.net')) {
+      return fail('Não passaste pelo Linkvertise. Usa o botão da página.');
+    }
   }
 
   prog.completedSteps = Math.max(prog.completedSteps, n);
@@ -2023,7 +2636,7 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
-  if (prog.completedSteps < link.steps.length) {
+  if (prog.completedSteps < effectiveSteps(link, await getGateConfig())) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
   if (!prog.revealedAt) {
@@ -2058,20 +2671,22 @@ const GATE_DISCORD_REDIRECT = `${SITE_URL}/api/gateauth/callback`;
 app.get('/api/gateauth/discord', (req, res) => {
   if (!DISCORD_CLIENT_ID) return res.status(500).send('Discord OAuth not configured');
   // ?from=CODE — if you came from a specific gated link, go back there after login
-  const from = (req.query.from || '').toString().trim().slice(0, 32);
+  let from = (req.query.from || '').toString().trim().slice(0, 32);
+  if (!/^[A-Za-z0-9_-]*$/.test(from)) from = '';
   const params = new URLSearchParams({
     client_id: DISCORD_CLIENT_ID,
     redirect_uri: GATE_DISCORD_REDIRECT,
     response_type: 'code',
     scope: 'identify',
-    ...(from ? { state: from } : {})
+    state: oauthStateStart(res, 'gate_oauth', from)
   });
   res.redirect(`https://discord.com/oauth2/authorize?${params}`);
 });
 
 app.get('/api/gateauth/callback', async (req, res) => {
   const { code, error, state } = req.query;
-  if (error || !code) return res.redirect('/profile?auth=error');
+  const stateFrom = oauthStateCheck(req, res, 'gate_oauth', state);
+  if (error || !code || typeof code !== 'string' || stateFrom === null) return res.redirect('/profile?auth=error');
   try {
     const tokens = await discordTokenExchange(code, GATE_DISCORD_REDIRECT);
     if (tokens.error) return res.redirect('/profile?auth=error');
@@ -2103,10 +2718,10 @@ app.get('/api/gateauth/callback', async (req, res) => {
 
     res.cookie(GATE_TOKEN_COOKIE, account.sessionToken, {
       httpOnly: true, secure: true, sameSite: 'lax',
-      maxAge: 365 * 24 * 60 * 60 * 1000 // 1 year
+      maxAge: 90 * 24 * 60 * 60 * 1000 // 90 dias
     });
 
-    const from = (state || '').toString().trim();
+    const from = /^[A-Za-z0-9_-]{0,32}$/.test(stateFrom) ? stateFrom : '';
     if (from === '__lv__') return res.redirect('/linkvertise');
     res.redirect(from ? `/l/${from}` : '/profile');
   } catch (e) {
@@ -2133,6 +2748,7 @@ app.get('/api/gateauth/progress', async (req, res) => {
   const codes = progresses.map(p => p.code);
   const links = await GatedLink.find({ code: { $in: codes } }).lean();
   const linkByCode = Object.fromEntries(links.map(l => [l.code, l]));
+  const cfg = await getGateConfig();
   const out = progresses
     .filter(p => linkByCode[p.code])
     .map(p => {
@@ -2140,9 +2756,9 @@ app.get('/api/gateauth/progress', async (req, res) => {
       return {
         code: p.code,
         label: link.label || '',
-        totalSteps: link.steps.length,
+        totalSteps: effectiveSteps(link, cfg),
         completedSteps: p.completedSteps,
-        done: p.completedSteps >= link.steps.length,
+        done: p.completedSteps >= effectiveSteps(link, cfg),
         revealed: !!p.revealedAt,
         updatedAt: p.updatedAt
       };
@@ -2153,11 +2769,16 @@ app.get('/api/gateauth/progress', async (req, res) => {
 // ─── Linkvertise Gen — gerador rápido em /linkvertise (exige login Discord) ──
 // Gera o link monetizado no servidor (para poder ficar associado a quem o pediu)
 // e grava um registo para o admin conseguir ver quem gerou o quê.
-app.post('/api/linkvertise/generate', async (req, res) => {
+const lvGenLimiter = makeLimiter({
+  windowMs: 10 * 60 * 1000, max: 30,
+  key: (req) => (req.cookies && req.cookies[GATE_TOKEN_COOKIE]) || getClientIp(req),
+  message: 'Geraste links a mais. Espera uns minutos.'
+});
+app.post('/api/linkvertise/generate', lvGenLimiter, async (req, res) => {
   const account = await requireGateAccount(req, res); if (!account) return;
 
   let url = (req.body && req.body.url || '').toString().trim();
-  if (!url) return res.status(400).json({ error: 'Introduz um link válido.' });
+  if (!url || url.length > 2000) return res.status(400).json({ error: 'Introduz um link válido.' });
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   try { new URL(url); } catch { return res.status(400).json({ error: 'Introduz um link válido.' }); }
 
@@ -2411,13 +3032,14 @@ async function discordGetUser(accessToken) {
 // Step 1: redirect to Discord
 app.get('/api/partner/auth/discord', (req, res) => {
   if (!DISCORD_CLIENT_ID) return res.status(500).send('Discord OAuth not configured');
-  const ref = (req.query.ref || '').toString().trim().toUpperCase().slice(0, 12);
+  let ref = (req.query.ref || '').toString().trim().toUpperCase().slice(0, 12);
+  if (!/^[A-Z0-9]*$/.test(ref)) ref = '';
   const params = new URLSearchParams({
     client_id: DISCORD_CLIENT_ID,
     redirect_uri: DISCORD_REDIRECT,
     response_type: 'code',
     scope: 'identify',   // only needs basic profile, no email, no guilds
-    ...(ref ? { state: ref } : {})
+    state: oauthStateStart(res, 'partner_oauth', ref)
   });
   res.redirect(`https://discord.com/oauth2/authorize?${params}`);
 });
@@ -2425,7 +3047,8 @@ app.get('/api/partner/auth/discord', (req, res) => {
 // Step 2: Discord redirects back here with ?code=
 app.get('/api/partner/auth/callback', async (req, res) => {
   const { code, error, state } = req.query;
-  if (error || !code) return res.redirect('/partner?auth=error');
+  const refFromState = oauthStateCheck(req, res, 'partner_oauth', state);
+  if (error || !code || typeof code !== 'string' || refFromState === null) return res.redirect('/partner?auth=error');
   try {
     const tokens  = await discordTokenExchange(code);
     if (tokens.error) return res.redirect('/partner?auth=error');
@@ -2448,7 +3071,7 @@ app.get('/api/partner/auth/callback', async (req, res) => {
       });
       // Credit whoever referred this new user (+10 request credits), once —
       // guarded against throwaway-account farming.
-      const refCode = (state || '').toString().trim().toUpperCase();
+      const refCode = String(refFromState).trim().toUpperCase();
       if (refCode) {
         const referrer = await PartnerUser.findOne({ inviteCode: refCode });
         if (referrer && referrer.id !== user.id) {
@@ -2921,7 +3544,9 @@ app.get('*', (req, res) => {
 app.use((err, req, res, next) => {
   console.error('Unhandled route error:', err);
   if (res.headersSent) return next(err);
-  res.status(500).json({ error: err && err.message ? err.message : 'Internal server error' });
+  const status = (err && (err.status || err.statusCode)) || 500;
+  // Só mostra a mensagem em erros 4xx (do cliente); os 5xx não revelam detalhes internos.
+  res.status(status).json({ error: status < 500 && err && err.message ? err.message : 'Internal server error' });
 });
 
 // ─── Start ────────────────────────────────────────────────────
