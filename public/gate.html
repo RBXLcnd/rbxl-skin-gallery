@@ -69,38 +69,10 @@ function renderSteps(data) {
     <div class="subtitle">${label ? escapeHtml(label) : 'Completa os passos abaixo para desbloquear o link'}</div>
     <div class="steps">${dots}</div>
     <div class="step-label">Passo ${Math.min(nextStep, totalSteps)} de ${totalSteps}</div>
-    <a class="btn btn-primary" id="stepBtn" href="${location.origin}/api/gate/${code}/step/${nextStep}/confirm">Avançar</a>
+    <a class="btn btn-primary" href="/api/gate/${code}/step/${nextStep}/go">Avançar</a>
     <div class="msg">Vais ser levado a um Linkvertise. Depois de o completares, voltas aqui automaticamente.</div>
-    <div class="msg"><span role="link" tabindex="0" id="profileLink" style="color:var(--accent);cursor:pointer">See my progress on all links →</span></div>
+    <div class="msg"><a href="/profile" style="color:var(--accent)">See my progress on all links →</a></div>
   `;
-  document.getElementById('profileLink').onclick = () => { location.href = '/profile'; };
-  setupLinkvertise(nextStep);
-}
-
-// Full Script API do Linkvertise: só é carregada no ecrã dos passos e só
-// converte links para o domínio deste site (whitelist), por isso não mexe no
-// link final nem noutros links. O único <a> para este domínio é o #stepBtn
-// (o link do perfil é um <span> de propósito).
-function setupLinkvertise(step) {
-  const btn = document.getElementById('stepBtn');
-
-  // Regista o passo pendente no servidor mesmo que o script do Linkvertise
-  // navegue logo. Fase de captura = corre antes do handler do script.
-  btn.addEventListener('click', () => {
-    try { navigator.sendBeacon(`/api/gate/${code}/step/${step}/start`); } catch (e) {}
-  }, true);
-
-  // Se o script não carregar (adblock, etc.), cai para o método antigo (/go).
-  const fallback = () => { btn.href = `/api/gate/${code}/step/${step}/go`; };
-
-  const s = document.createElement('script');
-  s.src = 'https://publisher.linkvertise.com/cdn/linkvertise.js';
-  s.onload = () => {
-    try { linkvertise(3040044, { whitelist: [location.hostname], blacklist: [] }); }
-    catch (e) { fallback(); }
-  };
-  s.onerror = fallback;
-  document.head.appendChild(s);
 }
 
 function renderReveal() {
