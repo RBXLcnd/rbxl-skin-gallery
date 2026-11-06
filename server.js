@@ -2440,10 +2440,10 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
 // (o nosso /confirm). O hash vive 10 s e só pode ser verificado UMA vez, por isso
 // ninguém o consegue inventar nem reutilizar: confirma que passou mesmo pelos anúncios.
 //   LINKVERTISE_ANTI_BYPASS_TOKEN  (no .env) → token anti-bypass do painel de publisher
-//   LINKVERTISE_ANTI_BYPASS_MODE   (no .env) → "log" (só regista, não bloqueia; é o padrão)
-//                                              ou "enforce" (bloqueia quem não tem hash válido)
+//   LINKVERTISE_ANTI_BYPASS_MODE   (no .env) → "enforce" (padrão: bloqueia quem não tem hash válido)
+//                                              ou "log" (só regista, não bloqueia; para testar)
 const LV_ANTI_BYPASS_TOKEN = process.env.LINKVERTISE_ANTI_BYPASS_TOKEN || '';
-const LV_ANTI_BYPASS_MODE = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || 'log').toLowerCase() === 'enforce' ? 'enforce' : 'log';
+const LV_ANTI_BYPASS_MODE = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || 'enforce').toLowerCase() === 'log' ? 'log' : 'enforce';
 if (LV_ANTI_BYPASS_TOKEN) console.log(`[anti-bypass] Linkvertise anti-bypass ligado em modo "${LV_ANTI_BYPASS_MODE}"`);
 else console.warn('[anti-bypass] LINKVERTISE_ANTI_BYPASS_TOKEN não definido: os passos NÃO são verificados com o Linkvertise.');
 
