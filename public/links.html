@@ -94,6 +94,27 @@
     <button class="logout" onclick="logout()">sair</button>
   </div>
 
+  <div class="card" id="abCard">
+    <div class="item-top">
+      <div>
+        <div class="item-label">🛡️ Anti-bypass do Linkvertise</div>
+        <div class="item-meta" id="abStatus">A carregar…</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="loadAntiBypass()">atualizar</button>
+    </div>
+    <div class="row" style="margin:14px 0 10px">
+      <button class="btn btn-ghost btn-sm" id="abBtn-enforce" onclick="setAbMode('enforce')">🛡️ Bloquear</button>
+      <button class="btn btn-ghost btn-sm" id="abBtn-log" onclick="setAbMode('log')">📝 Só registar</button>
+      <button class="btn btn-ghost btn-sm" id="abBtn-off" onclick="setAbMode('off')">⛔ Desligado</button>
+    </div>
+    <div class="hint-box" style="margin-bottom:10px">
+      <b>Bloquear</b>: só conta o passo quem passou mesmo pelos anúncios. <b>Só registar</b>: deixa passar toda a gente mas guarda o que o Linkvertise respondeu (para testar). <b>Desligado</b>: como se não existisse. Se alguém não conseguir completar passos, põe em <b>Só registar</b> ou <b>Desligado</b> e vê abaixo o motivo.
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="testAbToken()">Testar token</button>
+    <span id="abTest" style="font-size:13px;margin-left:10px"></span>
+    <div id="abRecent" style="margin-top:16px"></div>
+  </div>
+
   <div class="card">
     <div class="field">
       <label>Link valioso (o que fica escondido)</label>
@@ -185,6 +206,7 @@ async function checkAuth() {
     loadList();
     loadLvStats();
     loadUnlockPeople('');
+    loadAntiBypass();
   }
 }
 
@@ -375,6 +397,48 @@ async function deleteLink(code) {
   if (data.error) return showToast('❌ ' + data.error);
   showToast('🗑️ Eliminado');
   loadList();
+}
+
+// ── Anti-bypass ───────────────────────────────────────
+const AB_LABEL = { enforce: '🛡️ Bloquear', log: '📝 Só registar', off: '⛔ Desligado' };
+
+async function loadAntiBypass() {
+  const d = await api('/api/admin/anti-bypass');
+  if (d.error) { $('abStatus').textContent = d.error; return; }
+  $('abStatus').innerHTML = d.tokenSet
+    ? 'Modo atual: <b>' + AB_LABEL[d.mode] + '</b>'
+    : '⚠️ Falta <code>LINKVERTISE_ANTI_BYPASS_TOKEN</code> no .env do site — sem token nada é verificado.';
+  for (const m of ['enforce', 'log', 'off']) {
+    const b = $('abBtn-' + m);
+    b.className = 'btn btn-sm ' + (d.mode === m ? 'btn-primary' : 'btn-ghost');
+  }
+  const rec = d.recent || [];
+  const head = '<div class="item-meta" style="margin-bottom:8px">Últimas verificações (desde o último reinício): ✅ ' + d.counts.ok +
+    ' · 🚫 ' + d.counts.blocked + ' · ⚠️ ' + d.counts.error + '</div>';
+  if (!rec.length) { $('abRecent').innerHTML = head + '<div class="empty" style="padding:14px 0">Ainda não houve nenhum passo desde que o site arrancou.</div>'; return; }
+  $('abRecent').innerHTML = head + rec.map(e => {
+    const icon = e.verdict === true ? '✅' : (e.verdict === 'error' ? '⚠️' : '🚫');
+    return '<div class="item" style="padding:8px 12px;margin-bottom:6px;font-size:12px">' +
+      icon + ' <b>' + escapeHtml(e.code) + '</b> passo ' + e.step +
+      ' · hash ' + (e.hasHash ? 'sim' : 'não') +
+      ' · <span style="color:var(--muted)">' + escapeHtml(e.detail || '') + '</span>' +
+      '<span style="float:right;color:var(--hint)">' + escapeHtml(fmtDate(e.at)) + '</span></div>';
+  }).join('');
+}
+
+async function setAbMode(mode) {
+  const d = await api('/api/admin/anti-bypass', { method: 'POST', body: JSON.stringify({ mode }) });
+  if (d.error) return showToast('❌ ' + d.error);
+  showToast('Modo: ' + AB_LABEL[d.mode]);
+  loadAntiBypass();
+}
+
+async function testAbToken() {
+  $('abTest').style.color = 'var(--muted)';
+  $('abTest').textContent = 'A testar…';
+  const d = await api('/api/admin/anti-bypass/test', { method: 'POST', body: '{}' });
+  $('abTest').style.color = d.ok ? 'var(--like)' : 'var(--danger)';
+  $('abTest').textContent = (d.ok ? '✅ ' : '❌ ') + (d.message || d.error || '');
 }
 
 // ── Unlocks por pessoa ────────────────────────────────
