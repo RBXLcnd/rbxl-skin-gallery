@@ -2483,8 +2483,18 @@ async function verifyLinkvertiseHash(hash) {
       `?token=${encodeURIComponent(LV_ANTI_BYPASS_TOKEN)}&hash=${encodeURIComponent(hash)}`;
     const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
     const txt = (await r.text()).trim().replace(/^"|"$/g, '');
-    if (txt.toUpperCase() === 'TRUE') return { verdict: true, detail: 'ok' };
-    if (txt.toUpperCase() === 'FALSE') return { verdict: false, detail: 'hash não encontrado (inválido, expirado ou já usado)' };
+    // O Linkvertise responde em texto simples (TRUE/FALSE) ou em JSON ({"status":true}).
+    let verdict = null;
+    if (txt.toUpperCase() === 'TRUE') verdict = true;
+    else if (txt.toUpperCase() === 'FALSE') verdict = false;
+    else {
+      try {
+        const j = JSON.parse(txt);
+        if (typeof j.status === 'boolean') verdict = j.status;
+      } catch {}
+    }
+    if (verdict === true) return { verdict: true, detail: 'ok' };
+    if (verdict === false) return { verdict: false, detail: 'hash não encontrado (inválido, expirado ou já usado)' };
     console.error('[anti-bypass] Resposta inesperada do Linkvertise:', r.status, txt.slice(0, 80)); // ex.: "Invalid token."
     return { verdict: 'error', detail: `Linkvertise respondeu: ${txt.slice(0, 80) || r.status}` };
   } catch (e) {
@@ -2504,6 +2514,7 @@ async function testLinkvertiseToken() {
     const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
     const txt = (await r.text()).trim().replace(/^"|"$/g, '');
     if (txt.toUpperCase() === 'FALSE') return { ok: true, message: 'Token válido: o Linkvertise reconheceu-o.' };
+    if (/"status"\s*:\s*false/i.test(txt)) return { ok: true, message: 'Token válido: o Linkvertise reconheceu-o.' };
     if (/invalid token/i.test(txt)) return { ok: false, message: 'Token inválido: o Linkvertise não o reconhece. Confirma o token no painel de publisher e no .env.' };
     return { ok: false, message: `Resposta inesperada do Linkvertise (${r.status}): ${txt.slice(0, 80)}` };
   } catch (e) {
