@@ -2440,32 +2440,74 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
 // Quando a pessoa completa os anúncios, o Linkvertise acrescenta ?hash=... ao destino
 // (o nosso /confirm). O hash vive 10 s e só pode ser verificado UMA vez, por isso
 // ninguém o consegue inventar nem reutilizar: confirma que passou mesmo pelos anúncios.
-//   LINKVERTISE_ANTI_BYPASS_TOKEN  (no .env) → token anti-bypass do painel de publisher
-//   LINKVERTISE_ANTI_BYPASS_MODE   (no .env) → "enforce" (padrão: bloqueia quem não tem hash válido)
-//                                              ou "log" (só regista, não bloqueia; para testar)
+//   LINKVERTISE_ANTI_BYPASS_TOKEN  (no .env)  → token anti-bypass do painel de publisher
+//   Modo (muda-se na página de admin, sem reiniciar):
+//     "enforce" → bloqueia quem não tem hash válido (padrão quando há token)
+//     "log"     → só regista o que acontece, não bloqueia (para testar)
+//     "off"     → não verifica nada
+//   LINKVERTISE_ANTI_BYPASS_MODE (no .env, opcional) → modo inicial, até alguém o mudar no admin
 const LV_ANTI_BYPASS_TOKEN = process.env.LINKVERTISE_ANTI_BYPASS_TOKEN || '';
-const _lvMode = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || '').toLowerCase();
-const LV_ANTI_BYPASS_MODE = ['log', 'enforce'].includes(_lvMode) ? _lvMode : 'off'; // padrão: desligado (como antes)
-if (LV_ANTI_BYPASS_TOKEN && LV_ANTI_BYPASS_MODE !== 'off') console.log(`[anti-bypass] Linkvertise anti-bypass ligado em modo "${LV_ANTI_BYPASS_MODE}"`);
-else console.log('[anti-bypass] desligado (os passos não são verificados com o Linkvertise).');
+const LV_MODES = ['off', 'log', 'enforce'];
+const _lvEnvMode = String(process.env.LINKVERTISE_ANTI_BYPASS_MODE || '').toLowerCase();
 
-// true / false / 'error' (Linkvertise não respondeu bem) / 'disabled' (sem token)
+const gateSettingSchema = new mongoose.Schema({
+  key:  { type: String, required: true, unique: true },
+  mode: { type: String, default: 'enforce' }
+});
+const GateSetting = mongoose.model('GateSetting', gateSettingSchema);
+
+// Modo atual: o que está guardado no admin > o do .env > enforce. Sem token → off.
+async function getAntiBypassMode() {
+  if (!LV_ANTI_BYPASS_TOKEN) return 'off';
+  const st = await GateSetting.findOne({ key: 'antibypass' }).lean();
+  if (st && LV_MODES.includes(st.mode)) return st.mode;
+  return LV_MODES.includes(_lvEnvMode) ? _lvEnvMode : 'enforce';
+}
+
+if (LV_ANTI_BYPASS_TOKEN) console.log('[anti-bypass] token carregado; o modo vê-se e muda-se na página de admin.');
+else console.warn('[anti-bypass] LINKVERTISE_ANTI_BYPASS_TOKEN não definido: os passos NÃO são verificados com o Linkvertise.');
+
+// Últimas verificações (só em memória) para a página de admin mostrar o que está a acontecer
+const lvRecent = [];
+function lvRecentPush(entry) {
+  lvRecent.unshift({ at: new Date(), ...entry });
+  if (lvRecent.length > 50) lvRecent.pop();
+}
+
+// Devolve { verdict: true | false | 'error', detail }
 async function verifyLinkvertiseHash(hash) {
-  if (!LV_ANTI_BYPASS_TOKEN) return 'disabled';
-  if (!/^[A-Za-z0-9_-]{64}$/.test(hash || '')) return false; // sem hash (ou formato errado)
-  if (typeof fetch !== 'function') { console.error('[anti-bypass] Node 18+ é necessário'); return 'error'; }
+  if (!/^[A-Za-z0-9_-]{64}$/.test(hash || '')) return { verdict: false, detail: hash ? 'hash com formato inválido' : 'chegou sem hash' };
+  if (typeof fetch !== 'function') { console.error('[anti-bypass] Node 18+ é necessário'); return { verdict: 'error', detail: 'Node 18+ é necessário' }; }
   try {
     const url = 'https://publisher.linkvertise.com/api/v1/anti_bypassing' +
       `?token=${encodeURIComponent(LV_ANTI_BYPASS_TOKEN)}&hash=${encodeURIComponent(hash)}`;
     const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
-    const txt = (await r.text()).trim().replace(/^"|"$/g, '').toUpperCase();
-    if (txt === 'TRUE') return true;
-    if (txt === 'FALSE') return false;
+    const txt = (await r.text()).trim().replace(/^"|"$/g, '');
+    if (txt.toUpperCase() === 'TRUE') return { verdict: true, detail: 'ok' };
+    if (txt.toUpperCase() === 'FALSE') return { verdict: false, detail: 'hash não encontrado (inválido, expirado ou já usado)' };
     console.error('[anti-bypass] Resposta inesperada do Linkvertise:', r.status, txt.slice(0, 80)); // ex.: "Invalid token."
-    return 'error';
+    return { verdict: 'error', detail: `Linkvertise respondeu: ${txt.slice(0, 80) || r.status}` };
   } catch (e) {
     console.error('[anti-bypass] Falha a falar com o Linkvertise:', e.message);
-    return 'error';
+    return { verdict: 'error', detail: `sem resposta do Linkvertise (${e.message})` };
+  }
+}
+
+// Testa o token sem precisar de passar pelos anúncios: com um hash falso, um token certo
+// responde FALSE e um token errado responde "Invalid token."
+async function testLinkvertiseToken() {
+  if (!LV_ANTI_BYPASS_TOKEN) return { ok: false, message: 'Falta LINKVERTISE_ANTI_BYPASS_TOKEN no .env do site.' };
+  if (typeof fetch !== 'function') return { ok: false, message: 'O site precisa de Node 18 ou mais recente.' };
+  try {
+    const url = 'https://publisher.linkvertise.com/api/v1/anti_bypassing' +
+      `?token=${encodeURIComponent(LV_ANTI_BYPASS_TOKEN)}&hash=${'0'.repeat(64)}`;
+    const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
+    const txt = (await r.text()).trim().replace(/^"|"$/g, '');
+    if (txt.toUpperCase() === 'FALSE') return { ok: true, message: 'Token válido: o Linkvertise reconheceu-o.' };
+    if (/invalid token/i.test(txt)) return { ok: false, message: 'Token inválido: o Linkvertise não o reconhece. Confirma o token no painel de publisher e no .env.' };
+    return { ok: false, message: `Resposta inesperada do Linkvertise (${r.status}): ${txt.slice(0, 80)}` };
+  } catch (e) {
+    return { ok: false, message: `Não consegui falar com o Linkvertise: ${e.message}` };
   }
 }
 
@@ -2518,11 +2560,14 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   }
 
   // Anti-bypass: o Linkvertise tem de confirmar o hash (só funciona uma vez por hash)
-  if (LV_ANTI_BYPASS_TOKEN && LV_ANTI_BYPASS_MODE !== 'off') {
-    const verdict = await verifyLinkvertiseHash(String(req.query.hash || ''));
-    console.log(`[anti-bypass] code=${req.params.code} step=${n} hash=${req.query.hash ? 'sim' : 'nao'} resultado=${verdict} modo=${LV_ANTI_BYPASS_MODE}`);
-    if (LV_ANTI_BYPASS_MODE === 'enforce' && verdict !== true) {
-      return fail(verdict === 'error'
+  const abMode = await getAntiBypassMode();
+  if (abMode !== 'off') {
+    const hashParam = String(req.query.hash || '');
+    const v = await verifyLinkvertiseHash(hashParam);
+    lvRecentPush({ code: req.params.code, step: n, hasHash: !!hashParam, verdict: v.verdict, detail: v.detail, mode: abMode });
+    console.log(`[anti-bypass] code=${req.params.code} step=${n} hash=${hashParam ? 'sim' : 'nao'} resultado=${v.verdict} (${v.detail}) modo=${abMode}`);
+    if (abMode === 'enforce' && v.verdict !== true) {
+      return fail(v.verdict === 'error'
         ? 'Não foi possível validar o Linkvertise agora. Volta a tentar este passo.'
         : 'Não passaste pelos anúncios do Linkvertise. Usa o botão da página e completa o passo.');
     }
@@ -2724,6 +2769,33 @@ app.get('/api/admin/linkvertise', adminAuth, async (req, res) => {
     users: Object.values(byUser).sort((a, b) => b.count - a.count),
     items
   });
+});
+
+// ── Admin: anti-bypass (modo, teste do token, últimas verificações) ──
+app.get('/api/admin/anti-bypass', adminAuth, async (req, res) => {
+  const recent = lvRecent.slice(0, 30);
+  res.json({
+    tokenSet: !!LV_ANTI_BYPASS_TOKEN,
+    mode: await getAntiBypassMode(),
+    recent,
+    counts: {
+      ok: lvRecent.filter(e => e.verdict === true).length,
+      blocked: lvRecent.filter(e => e.verdict === false).length,
+      error: lvRecent.filter(e => e.verdict === 'error').length
+    }
+  });
+});
+
+app.post('/api/admin/anti-bypass', adminAuth, async (req, res) => {
+  const mode = String((req.body && req.body.mode) || '');
+  if (!LV_MODES.includes(mode)) return res.status(400).json({ error: 'Modo inválido.' });
+  if (mode !== 'off' && !LV_ANTI_BYPASS_TOKEN) return res.status(400).json({ error: 'Falta LINKVERTISE_ANTI_BYPASS_TOKEN no .env do site.' });
+  await GateSetting.findOneAndUpdate({ key: 'antibypass' }, { key: 'antibypass', mode }, { upsert: true });
+  res.json({ mode });
+});
+
+app.post('/api/admin/anti-bypass/test', adminAuth, async (req, res) => {
+  res.json(await testLinkvertiseToken());
 });
 
 // ── Admin: unlocks por pessoa ───────────────────────────────────
