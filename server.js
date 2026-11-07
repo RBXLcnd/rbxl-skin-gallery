@@ -423,11 +423,24 @@ const gateConfigSchema = new mongoose.Schema({
   featMode:     { type: String, default: 'random' }, // random | best_rated | least_unlocked
   featPercent:  { type: Number, default: 50 },        // % de passos A MENOS no link em destaque
   featCode:     { type: String, default: null },
-  featEndsAt:   { type: Date, default: null }
+  featEndsAt:   { type: Date, default: null },  // fim das 24h em que o link está em destaque
+  featNextAt:   { type: Date, default: null },  // quando se escolhe o próximo (daqui a featDays dias)
+  // Anti-bypass do Linkvertise: enforce (bloqueia) | log (só regista) | off (desligado)
+  abMode:       { type: String, default: 'log' }
 });
 const GateConfig = mongoose.model('GateConfig', gateConfigSchema);
 
 const GATE_FEATURED_DEFAULT_PERCENT = 50;
+const GATE_FEATURED_HOURS = 24; // quanto tempo cada link escolhido fica em destaque
+
+// Horários de um ciclo do destaque que começa agora (função pura).
+// Ex.: days=3 → fica 24h em destaque e só daqui a 3 dias escolhe outro.
+function featuredTimes(nowMs, days) {
+  return {
+    endsAt: new Date(nowMs + GATE_FEATURED_HOURS * 3600 * 1000),
+    nextAt: new Date(nowMs + Math.max(1, days) * 24 * 3600 * 1000)
+  };
+}
 
 // Escolhe o próximo link em destaque (função pura, fácil de testar)
 function chooseFeaturedCode(links, mode, excludeCode, rand = Math.random) {
@@ -447,7 +460,9 @@ function chooseFeaturedCode(links, mode, excludeCode, rand = Math.random) {
 async function rotateFeatured(d) {
   const links = await GatedLink.find({}, 'code clicks likedBy').lean();
   d.featCode = chooseFeaturedCode(links, d.featMode || 'random', d.featCode);
-  d.featEndsAt = new Date(Date.now() + (d.featDays || 1) * 24 * 60 * 60 * 1000);
+  const t = featuredTimes(Date.now(), d.featDays || 1);
+  d.featEndsAt = t.endsAt;
+  d.featNextAt = t.nextAt;
   await d.save();
 }
 
@@ -464,13 +479,17 @@ async function getGateConfigDoc() {
 async function getGateConfig(force = false) {
   if (!force && _gateCfg.val && Date.now() - _gateCfg.at < 5000) return _gateCfg.val;
   const d = await getGateConfigDoc();
-  if (d.featEnabled && d.featEndsAt && d.featEndsAt.getTime() <= Date.now()) await rotateFeatured(d);
+  // Chegou a hora de escolher outro link? (featNextAt; em dados antigos usa featEndsAt)
+  const nextAt = d.featNextAt || d.featEndsAt;
+  if (d.featEnabled && nextAt && nextAt.getTime() <= Date.now()) await rotateFeatured(d);
   const now = Date.now();
   const val = {
+    abMode: ['enforce', 'log', 'off'].includes(d.abMode) ? d.abMode : 'log',
     event: d.eventEndsAt && d.eventEndsAt.getTime() > now
       ? { name: d.eventName, factor: d.eventFactor, endsAt: d.eventEndsAt } : null,
-    featured: d.featEnabled
-      ? { code: d.featCode, days: d.featDays, mode: d.featMode, percent: d.featPercent, endsAt: d.featEndsAt } : null
+    // só está "em destaque" durante as 24h; no resto do ciclo não há nenhum
+    featured: d.featEnabled && d.featCode && d.featEndsAt && d.featEndsAt.getTime() > now
+      ? { code: d.featCode, days: d.featDays, mode: d.featMode, percent: d.featPercent, endsAt: d.featEndsAt, nextAt: d.featNextAt } : null
   };
   _gateCfg = { at: now, val };
   return val;
@@ -2231,9 +2250,14 @@ app.delete('/api/bot/gate-event', botAuth, async (req, res) => {
   res.json({ ended: was });
 });
 
-// ── Destaque: 1 link aleatório (ou por critério) com X% menos passos, muda de X em X dias ──
+// ── Destaque: de X em X dias escolhe 1 link (aleatório ou por critério) que fica 24h com X% menos passos ──
 function featuredView(d) {
-  return { enabled: true, code: d.featCode, days: d.featDays, mode: d.featMode, percent: d.featPercent, endsAt: d.featEndsAt };
+  const active = !!(d.featCode && d.featEndsAt && d.featEndsAt.getTime() > Date.now());
+  return {
+    enabled: true, active, code: active ? d.featCode : null,
+    days: d.featDays, mode: d.featMode, percent: d.featPercent,
+    hours: GATE_FEATURED_HOURS, endsAt: d.featEndsAt, nextAt: d.featNextAt || d.featEndsAt
+  };
 }
 app.get('/api/bot/gate-featured', botAuth, async (req, res) => {
   await getGateConfig(true); // roda se já tiver expirado
@@ -2263,7 +2287,7 @@ app.post('/api/bot/gate-featured/rotate', botAuth, async (req, res) => {
 app.delete('/api/bot/gate-featured', botAuth, async (req, res) => {
   const d = await getGateConfigDoc();
   const was = d.featEnabled;
-  d.featEnabled = false; d.featCode = null; d.featEndsAt = null;
+  d.featEnabled = false; d.featCode = null; d.featEndsAt = null; d.featNextAt = null;
   await d.save();
   invalidateGateConfig();
   res.json({ disabled: !!was });
@@ -2459,23 +2483,54 @@ const GATE_PENDING_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 horas
 // Linkvertise abrindo o /confirm diretamente volta em milissegundos.
 const GATE_MIN_STEP_MS = Math.max(0, parseInt(process.env.GATE_MIN_STEP_SECONDS || '8', 10) || 0) * 1000;
 
-// Anti-bypass oficial do Linkvertise (opcional). Ativa-o com a "Use anti-bypassing"
-// nas definições da tua conta Linkvertise e define LINKVERTISE_ANTIBYPASS_TOKEN.
+// Anti-bypass oficial do Linkvertise (opcional). Ativa-o em "Use anti-bypassing"
+// nas definições da tua conta Linkvertise e põe o token no .env do site.
+// Aceita os dois nomes: LINKVERTISE_ANTI_BYPASS_TOKEN e LINKVERTISE_ANTIBYPASS_TOKEN.
 // O Linkvertise acrescenta ?hash=... ao destino; aqui confirma-se que o hash é válido.
-const LV_ANTIBYPASS_TOKEN = process.env.LINKVERTISE_ANTIBYPASS_TOKEN || '';
-function verifyLinkvertiseHash(hash) {
+const LV_ANTIBYPASS_TOKEN = (process.env.LINKVERTISE_ANTI_BYPASS_TOKEN || process.env.LINKVERTISE_ANTIBYPASS_TOKEN || '').trim();
+console.log(LV_ANTIBYPASS_TOKEN
+  ? '🛡️ Anti-bypass do Linkvertise: token encontrado, os hashes são verificados.'
+  : '🛡️ Anti-bypass do Linkvertise: sem token — só tempo mínimo + referrer.');
+
+// Pedido à API do Linkvertise. Devolve { status, body } ou { error }.
+function lvRequest(hash) {
   return new Promise((resolve) => {
-    const h = String(hash || '');
-    if (!h || h.length > 300) return resolve(false);
-    const url = `https://publisher.linkvertise.com/api/v1/anti_bypassing?token=${encodeURIComponent(LV_ANTIBYPASS_TOKEN)}&hash=${encodeURIComponent(h)}`;
+    const url = `https://publisher.linkvertise.com/api/v1/anti_bypassing?token=${encodeURIComponent(LV_ANTIBYPASS_TOKEN)}&hash=${encodeURIComponent(hash)}`;
     const r = https.get(url, { timeout: 6000 }, (resp) => {
       let body = '';
-      resp.on('data', (c) => { body += c; if (body.length > 200) r.destroy(); });
-      resp.on('end', () => resolve(body.trim().toLowerCase() === 'true'));
+      resp.on('data', (c) => { body += c; if (body.length > 300) r.destroy(); });
+      resp.on('end', () => resolve({ status: resp.statusCode, body }));
     });
-    r.on('timeout', () => { r.destroy(); resolve(false); });
-    r.on('error', () => resolve(false));
+    r.on('timeout', () => { r.destroy(); resolve({ error: 'timeout' }); });
+    r.on('error', (e) => resolve({ error: (e && e.message) || 'erro de rede' }));
   });
+}
+
+// result: 'valid'   → o Linkvertise confirmou o hash
+//         'invalid' → o Linkvertise respondeu e o hash NÃO é válido (bypass)
+//         'error'   → não deu para verificar (404/5xx/timeout): não se bloqueia toda a gente por isso
+async function verifyLinkvertiseHash(hash) {
+  const h = String(hash || '');
+  if (!h || h.length > 300) return { result: 'invalid', detail: 'sem hash na ligação' };
+  const r = await lvRequest(h);
+  if (r.error) return { result: 'error', detail: 'não deu para falar com o Linkvertise (' + r.error + ')' };
+  if (r.status !== 200) {
+    console.error(`Linkvertise anti-bypass: a API respondeu HTTP ${r.status} (confirma o token e o endpoint).`);
+    return { result: 'error', detail: `API do Linkvertise: HTTP ${r.status}` };
+  }
+  return r.body.trim().toLowerCase() === 'true'
+    ? { result: 'valid', detail: 'hash válido' }
+    : { result: 'invalid', detail: 'o Linkvertise rejeitou o hash' };
+}
+
+// Registo em memória (desde o último reinício) para o painel de admin
+const abStats = { counts: { ok: 0, blocked: 0, error: 0 }, recent: [] };
+function recordAntiBypass(e) {
+  if (e.verdict === true) abStats.counts.ok++;
+  else if (e.verdict === 'error') abStats.counts.error++;
+  else abStats.counts.blocked++;
+  abStats.recent.unshift({ ...e, at: new Date() });
+  if (abStats.recent.length > 30) abStats.recent.pop();
 }
 
 // Login com Discord é OBRIGATÓRIO para fazer os passos. O progresso fica
@@ -2609,12 +2664,20 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   if ((Date.now() - prog.pendingAt.getTime()) < GATE_MIN_STEP_MS) {
     return fail('Foste demasiado rápido. Completa o passo no Linkvertise e tenta outra vez.');
   }
-  if (LV_ANTIBYPASS_TOKEN) {
-    // Com o anti-bypass ligado, o hash do Linkvertise é obrigatório e vale mais que o referrer
-    if (!(await verifyLinkvertiseHash(req.query.hash))) {
-      return fail('Não foi possível validar o passo no Linkvertise. Volta a tentar.');
+  // Anti-bypass do Linkvertise: enforce = bloqueia | log = só regista | off = desligado
+  const abMode = (await getGateConfig()).abMode;
+  let hashProved = false; // hash válido substitui a verificação por referrer
+  if (LV_ANTIBYPASS_TOKEN && abMode !== 'off') {
+    const hash = req.query.hash;
+    const v = hash ? await verifyLinkvertiseHash(hash) : { result: 'invalid', detail: 'sem hash na ligação' };
+    const verdict = v.result === 'valid' ? true : (v.result === 'invalid' ? false : 'error');
+    recordAntiBypass({ verdict, code, step: n, hasHash: !!hash, detail: v.detail });
+    if (abMode === 'enforce') {
+      if (verdict === false) return fail('Não foi possível validar o passo no Linkvertise. Volta a tentar.');
+      if (verdict === true) hashProved = true;
     }
-  } else {
+  }
+  if (!hashProved) {
     // Verificação de referrer: o Linkvertise deve ter sido a origem do redirect.
     const referer = (req.get('referer') || '').toLowerCase();
     if (referer && !referer.includes('linkvertise') && !referer.includes('link-to.net')) {
@@ -2655,6 +2718,68 @@ app.get('/l/:code', async (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'gate.html'));
 });
 
+
+// ─── Admin: anti-bypass do Linkvertise ─────────────────────────
+app.get('/api/admin/anti-bypass', adminAuth, async (req, res) => {
+  const cfg = await getGateConfig(true);
+  res.json({ mode: cfg.abMode, tokenSet: !!LV_ANTIBYPASS_TOKEN, counts: abStats.counts, recent: abStats.recent });
+});
+app.post('/api/admin/anti-bypass', adminAuth, async (req, res) => {
+  const mode = req.body && req.body.mode;
+  if (!['enforce', 'log', 'off'].includes(mode)) return res.status(400).json({ error: 'Modo inválido' });
+  const d = await getGateConfigDoc();
+  d.abMode = mode;
+  await d.save();
+  invalidateGateConfig();
+  res.json({ mode });
+});
+app.post('/api/admin/anti-bypass/test', adminAuth, async (req, res) => {
+  if (!LV_ANTIBYPASS_TOKEN) return res.json({ ok: false, message: 'Falta LINKVERTISE_ANTI_BYPASS_TOKEN no .env do site.' });
+  const r = await lvRequest('teste-' + Date.now());
+  if (r.error) return res.json({ ok: false, message: 'Não deu para falar com o Linkvertise: ' + r.error });
+  const body = String(r.body || '').trim();
+  if (r.status === 200 && /^(true|false)$/i.test(body)) {
+    return res.json({ ok: true, message: 'O Linkvertise respondeu ao pedido (rejeitou o hash de teste, como esperado). Se num passo real aparecer ✅ abaixo, está tudo certo.' });
+  }
+  res.json({ ok: false, message: `O Linkvertise respondeu HTTP ${r.status}${body ? ': ' + body.slice(0, 120) : ''}` });
+});
+
+// ─── Admin: desbloqueios por pessoa ─────────────────────────────
+app.get('/api/admin/gate-unlocks', adminAuth, async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 64).toLowerCase();
+  const links = await GatedLink.find({}, 'code').lean();
+  const codes = links.map(l => l.code);
+  const rows = await GatedProgress.aggregate([
+    { $match: { discordId: { $ne: null }, revealedAt: { $ne: null }, code: { $in: codes } } },
+    { $group: { _id: '$discordId', count: { $sum: 1 }, last: { $max: '$revealedAt' } } },
+    { $sort: { count: -1, last: -1 } }
+  ]);
+  const accounts = await GateAccount.find({ discordId: { $in: rows.map(r => r._id) } }, 'discordId discordTag').lean();
+  const tagOf = new Map(accounts.map(a => [a.discordId, a.discordTag]));
+  let people = rows.map(r => ({ discordId: r._id, discordTag: tagOf.get(r._id) || '', count: r.count, last: r.last }));
+  if (q) people = people.filter(p => p.discordTag.toLowerCase().includes(q) || p.discordId.startsWith(q));
+  res.json({ people: people.slice(0, 50), totalPeople: people.length, totalLinks: codes.length });
+});
+app.get('/api/admin/gate-unlocks/:discordId', adminAuth, async (req, res) => {
+  const discordId = req.params.discordId;
+  const [progresses, links, account] = await Promise.all([
+    GatedProgress.find({ discordId, revealedAt: { $ne: null } }).sort({ revealedAt: -1 }).lean(),
+    GatedLink.find({}, 'code name label').lean(),
+    GateAccount.findOne({ discordId }, 'discordTag').lean()
+  ]);
+  const byCode = new Map(links.map(l => [l.code, l]));
+  const unlocked = progresses.filter(p => byCode.has(p.code)).map(p => {
+    const l = byCode.get(p.code);
+    return { code: p.code, name: l.name || l.label || 'Link ' + p.code, via: p.viaPass ? 'pass' : 'ads', at: p.revealedAt };
+  });
+  const pass = await buildPassData(discordId);
+  res.json({
+    discordId, discordTag: account ? account.discordTag : '',
+    count: unlocked.length, totalLinks: links.length,
+    pass: { unlimited: pass.unlimited, slots: pass.slots, used: pass.used },
+    robloxName: pass.robloxName, unlocked
+  });
+});
 
 // ════════════════════════════════════════════════════════════════
 // ─── PARTNER MATCH ────────────────────────────────────────────
