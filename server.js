@@ -426,7 +426,10 @@ const gateConfigSchema = new mongoose.Schema({
   featEndsAt:   { type: Date, default: null },  // fim das 24h em que o link está em destaque
   featNextAt:   { type: Date, default: null },  // quando se escolhe o próximo (daqui a featDays dias)
   // Anti-bypass do Linkvertise: enforce (bloqueia) | log (só regista) | off (desligado)
-  abMode:       { type: String, default: 'log' }
+  abMode:       { type: String, default: 'log' },
+  // "Link do dia": todos os dias um dos links com menos desbloqueios passa para o 1º lugar do painel
+  pinCode:      { type: String, default: null },
+  pinDay:       { type: String, default: '' }   // dia (AAAA-MM-DD, no fuso GATE_TIMEZONE) em que foi escolhido
 });
 const GateConfig = mongoose.model('GateConfig', gateConfigSchema);
 
@@ -466,6 +469,32 @@ async function rotateFeatured(d) {
   await d.save();
 }
 
+// ─── Link do dia (só muda a ORDEM no painel; não reduz passos) ──────────────
+const GATE_DAILY_PIN = process.env.GATE_DAILY_PIN !== 'false';
+const GATE_TIMEZONE = process.env.GATE_TIMEZONE || 'Europe/Lisbon';
+const GATE_PIN_POOL = 3; // sorteia 1 entre os 3 com menos desbloqueios
+
+// Dia atual no fuso configurado, como AAAA-MM-DD (o "dia" muda à meia-noite desse fuso)
+function dayKey(ms = Date.now()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: GATE_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+  } catch (e) {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+// Escolhe 1 dos links com menos desbloqueios (função pura). Não repete o de ontem se houver alternativa.
+function chooseDailyPin(links, excludeCode, rand = Math.random, poolSize = GATE_PIN_POOL) {
+  if (!links.length) return null;
+  const pool0 = links.length > 1 ? links.filter(l => l.code !== excludeCode) : links;
+  const pool = pool0
+    .map(l => ({ l, r: rand() }))
+    .sort((x, y) => (x.l.clicks || 0) - (y.l.clicks || 0) || x.r - y.r)
+    .slice(0, poolSize);
+  return pool[Math.floor(rand() * pool.length)].l.code;
+}
+let _lastPinTry = 0;
+
 let _gateCfg = { at: 0, val: null };
 async function getGateConfigDoc() {
   let d = await GateConfig.findOne({ key: 'main' });
@@ -482,9 +511,21 @@ async function getGateConfig(force = false) {
   // Chegou a hora de escolher outro link? (featNextAt; em dados antigos usa featEndsAt)
   const nextAt = d.featNextAt || d.featEndsAt;
   if (d.featEnabled && nextAt && nextAt.getTime() <= Date.now()) await rotateFeatured(d);
+  // Link do dia: novo dia → escolhe outro (também tenta de novo se ainda não havia links)
+  if (GATE_DAILY_PIN) {
+    const today = dayKey();
+    if (d.pinDay !== today || (!d.pinCode && Date.now() - _lastPinTry > 60 * 1000)) {
+      _lastPinTry = Date.now();
+      const links = await GatedLink.find({}, 'code clicks').lean();
+      d.pinCode = chooseDailyPin(links, d.pinDay === today ? null : d.pinCode);
+      d.pinDay = today;
+      await d.save();
+    }
+  }
   const now = Date.now();
   const val = {
     abMode: ['enforce', 'log', 'off'].includes(d.abMode) ? d.abMode : 'log',
+    pin: GATE_DAILY_PIN && d.pinCode ? { code: d.pinCode } : null,
     event: d.eventEndsAt && d.eventEndsAt.getTime() > now
       ? { name: d.eventName, factor: d.eventFactor, endsAt: d.eventEndsAt } : null,
     // só está "em destaque" durante as 24h; no resto do ciclo não há nenhum
@@ -546,7 +587,12 @@ const gateRobloxSchema = new mongoose.Schema({
 gateRobloxSchema.index({ robloxId: 1 }, { unique: true, partialFilterExpression: { robloxId: { $type: 'string' } } });
 const GateRoblox = mongoose.model('GateRoblox', gateRobloxSchema);
 
-// Soma slots/ilimitado a partir das compras (função pura)
+// Bónus da 1ª compra: se a PRIMEIRA compra da pessoa der 3 links ou mais,
+// ganha +1 link grátis (uma única vez, para sempre).
+const GATE_FIRST_BONUS_MIN_SLOTS = 3;
+const GATE_FIRST_BONUS_EXTRA = 1;
+
+// Soma slots/ilimitado + bónus a partir das compras (função pura)
 function computePassTotals(purchases) {
   let unlimited = false, slots = 0;
   for (const p of purchases || []) {
@@ -554,7 +600,11 @@ function computePassTotals(purchases) {
     if (!t) continue;
     if (t.unlimited) unlimited = true; else slots += t.slots || 0;
   }
-  return { unlimited, slots };
+  let bonus = 0;
+  const sorted = [...(purchases || [])].sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
+  const firstTier = sorted.length ? GATE_PASS_TIERS.find(x => x.robux === sorted[0].robux) : null;
+  if (firstTier && !firstTier.unlimited && (firstTier.slots || 0) >= GATE_FIRST_BONUS_MIN_SLOTS) bonus = GATE_FIRST_BONUS_EXTRA;
+  return { unlimited, slots: slots + bonus, bonus };
 }
 
 async function buildPassData(discordId) {
@@ -562,10 +612,11 @@ async function buildPassData(discordId) {
     GatePass.findOne({ discordId }).lean(),
     GateRoblox.findOne({ discordId, verifiedAt: { $ne: null } }).lean()
   ]);
-  const { unlimited, slots } = computePassTotals(pass && pass.purchases);
+  const { unlimited, slots, bonus } = computePassTotals(pass && pass.purchases);
   const used = pass ? pass.spentCodes.length : 0;
   return {
     unlimited, slots, used, remaining: Math.max(0, slots - used),
+    bonus, firstBonus: { minSlots: GATE_FIRST_BONUS_MIN_SLOTS, extra: GATE_FIRST_BONUS_EXTRA },
     tiers: GATE_PASS_TIERS.map(t => ({ robux: t.robux, slots: t.slots || 0, unlimited: !!t.unlimited, gamePassId: t.gamePassId || null })),
     robloxName: rb ? rb.robloxName : null
   };
@@ -2210,6 +2261,7 @@ function botView(l, cfg) {
     steps: effectiveSteps(l, cfg), fullSteps: l.steps.length,
     clicks: l.clicks || 0, likes: (l.likedBy || []).length,
     featured: feat, featuredEndsAt: feat ? cfg.featured.endsAt : null,
+    pinned: !!(cfg.pin && cfg.pin.code === l.code),
     hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0,
     url: `${SITE_URL}/l/${l.code}`, createdAt: l.createdAt
   };
@@ -2340,12 +2392,22 @@ app.get('/api/bot/gate-top', botAuth, async (req, res) => {
   const ranked = rows.map(r => ({ discordId: r._id, count: r.count, rank: 1 + rows.filter(o => o.count > r.count).length }));
   const me = String(req.query.discordId || '');
   const mine = ranked.find(r => r.discordId === me);
-  res.json({ top: ranked.slice(0, 10), mine: mine ? { rank: mine.rank, count: mine.count } : null });
+  const top = ranked.slice(0, 10);
+  // 🏅 marca quem tem passe (apoiantes)
+  const sup = new Set((await GatePass.find({ discordId: { $in: top.map(t => t.discordId) }, 'purchases.0': { $exists: true } }, 'discordId').lean()).map(x => x.discordId));
+  res.json({ top: top.map(t => ({ ...t, supporter: sup.has(t.discordId) })), mine: mine ? { rank: mine.rank, count: mine.count } : null });
 });
 
 // ── Passe sem anúncios ──
 app.get('/api/bot/gate-pass/:discordId', botAuth, async (req, res) => {
-  res.json(await buildPassData(req.params.discordId));
+  const data = await buildPassData(req.params.discordId);
+  // Prova social para o tutorial: quantos desbloquearam com passe nas últimas 24h e quantos apoiantes há
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [passUnlocks24h, supporters] = await Promise.all([
+    GatedProgress.countDocuments({ viaPass: true, revealedAt: { $gte: since } }),
+    GatePass.countDocuments({ 'purchases.0': { $exists: true } })
+  ]);
+  res.json({ ...data, community: { passUnlocks24h, supporters } });
 });
 app.post('/api/bot/gate-pass/grant', botAuth, async (req, res) => {
   const discordId = bodyDiscordId(req);
