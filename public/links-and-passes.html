@@ -80,6 +80,8 @@
   .btn.ghost { background: var(--surface3); color: var(--text); border: 1px solid var(--border2); }
   .btn.ghost:hover { background: #2d2d46; }
   .btn[disabled] { opacity: .45; cursor: not-allowed; }
+  .btn.done[disabled] { opacity: 1; color: var(--like); background: rgba(87,242,135,0.10); border-color: rgba(87,242,135,0.25); }
+  .row.done .thumb, .row.done .info h3 .nm { opacity: .6; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
   /* Pesquisa e ordenação */
@@ -362,6 +364,14 @@ function toast(msg) {
 /* ═════════ LINKS ═════════ */
 const nameOf = (l) => l.name || `Link ${l.code}`;
 const isPassUnlocked = (l) => !!(ME.loggedIn && (ME.unlockedCodes || []).includes(l.code));
+// Já desbloqueado por esta pessoa: no site (revealed/done) ou com o passe
+const isUnlockedByMe = (l) => !!(ME.loggedIn && (isPassUnlocked(l) || PROGRESS.some((p) => p.code === l.code && (p.revealed || p.done))));
+
+// Botões do cartão: se já desbloqueou, fica bloqueado a dizer que já foi desbloqueado
+function actionsHtml(l, compact) {
+  if (isUnlockedByMe(l)) return '<button class="btn ghost done" type="button" disabled aria-disabled="true">✅ Already unlocked</button>';
+  return `<a class="btn primary" href="/l/${esc(l.code)}">${compact ? 'Unlock' : 'Start unlocking'}</a>\n          ${skipBtn(l, compact)}`;
+}
 
 function thumb(l) {
   if (l.hasImage) {
@@ -384,6 +394,7 @@ function tagsFor(l) {
   const t = [];
   if (l.pinned) t.push('<span class="tag pin">📌 Pick of the day</span>');
   if (l.featured) t.push(`<span class="tag feat">⭐ Featured${FEAT_PCT ? ` · −${FEAT_PCT}% steps` : ''}</span>`);
+  if (isUnlockedByMe(l)) t.push('<span class="tag best">✅ Unlocked</span>');
   return t.join(' ');
 }
 
@@ -411,7 +422,8 @@ function skipBtn(l, compact) {
 
 function sorted() {
   const by = {
-    unlocked: (a, b) => (b.clicks || 0) - (a.clicks || 0),
+    // predefinida: os que a pessoa ainda não desbloqueou primeiro, depois os mais desbloqueados
+    unlocked: (a, b) => (isUnlockedByMe(a) - isUnlockedByMe(b)) || (b.clicks || 0) - (a.clicks || 0),
     liked:    (a, b) => (b.likes || 0) - (a.likes || 0) || (b.clicks || 0) - (a.clicks || 0),
     new:      (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
     steps:    (a, b) => a.steps - b.steps || (b.clicks || 0) - (a.clicks || 0),
@@ -452,8 +464,7 @@ function renderLinks() {
         ${statsHtml(pin)}
         ${tagPills(pin)}
         <div class="actions">
-          <a class="btn primary" href="/l/${esc(pin.code)}">Start unlocking</a>
-          ${skipBtn(pin, false)}
+          ${actionsHtml(pin, false)}
         </div>
       </div>`;
   }
@@ -466,17 +477,16 @@ function renderLinks() {
     list.innerHTML = '<li class="note">No link matches your search or tag. Clear the filters to see all links.</li>';
   } else {
     list.innerHTML = shown.map((l) => `
-      <li class="row ${l.featured ? 'feat' : ''}">
+      <li class="row ${l.featured ? 'feat' : ''} ${isUnlockedByMe(l) ? 'done' : ''}">
         ${thumb(l)}
         <div class="info">
-          <h3>${esc(nameOf(l))} ${tagsFor(l)}</h3>
+          <h3><span class="nm">${esc(nameOf(l))}</span> ${tagsFor(l)}</h3>
           <div class="steps">${stepsHtml(l)}</div>
           ${statsHtml(l)}
           ${tagPills(l)}
         </div>
         <div class="actions">
-          <a class="btn primary" href="/l/${esc(l.code)}">Unlock</a>
-          ${skipBtn(l, true)}
+          ${actionsHtml(l, true)}
         </div>
       </li>`).join('');
   }
