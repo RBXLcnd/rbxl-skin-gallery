@@ -427,6 +427,7 @@ const gateConfigSchema = new mongoose.Schema({
   featNextAt:   { type: Date, default: null },  // quando se escolhe o próximo (daqui a featDays dias)
   // Anti-bypass do Linkvertise: enforce (bloqueia) | log (só regista) | off (desligado)
   abMode:       { type: String, default: 'log' },
+  abProven:     { type: Boolean, default: false }, // já se viu ≥1 hash válido: só então o modo "bloquear" passa a bloquear
   // "Link do dia": todos os dias um dos links com menos desbloqueios passa para o 1º lugar do painel
   pinCode:      { type: String, default: null },
   pinDay:       { type: String, default: '' }   // dia (AAAA-MM-DD, no fuso GATE_TIMEZONE) em que foi escolhido
@@ -525,6 +526,7 @@ async function getGateConfig(force = false) {
   const now = Date.now();
   const val = {
     abMode: ['enforce', 'log', 'off'].includes(d.abMode) ? d.abMode : 'log',
+    abProven: !!d.abProven,
     pin: GATE_DAILY_PIN && d.pinCode ? { code: d.pinCode } : null,
     event: d.eventEndsAt && d.eventEndsAt.getTime() > now
       ? { name: d.eventName, factor: d.eventFactor, endsAt: d.eventEndsAt } : null,
@@ -2580,9 +2582,23 @@ async function verifyLinkvertiseHash(hash) {
     console.error(`Linkvertise anti-bypass: a API respondeu HTTP ${r.status} (confirma o token e o endpoint).`);
     return { result: 'error', detail: `API do Linkvertise: HTTP ${r.status}` };
   }
-  return r.body.trim().toLowerCase() === 'true'
-    ? { result: 'valid', detail: 'hash válido' }
-    : { result: 'invalid', detail: 'o Linkvertise rejeitou o hash' };
+  // Só se considera "inválido" quando o Linkvertise diz CLARAMENTE false. Qualquer resposta
+  // que não se perceba (JSON, HTML, mensagem de erro...) conta como "erro" e nunca bloqueia ninguém.
+  const body = String(r.body || '').trim();
+  const lower = body.toLowerCase();
+  const shown = JSON.stringify(body.slice(0, 60));
+  const saysTrue = /\btrue\b/.test(lower);
+  const saysFalse = /\bfalse\b/.test(lower);
+  if (saysTrue && !saysFalse) return { result: 'valid', detail: 'hash válido' };
+  if (saysFalse && !saysTrue) return { result: 'invalid', detail: `o Linkvertise rejeitou o hash (resposta: ${shown})` };
+  console.error(`Linkvertise anti-bypass: resposta inesperada ${shown}`);
+  return { result: 'error', detail: `resposta inesperada do Linkvertise: ${shown}` };
+}
+
+// Decide o que fazer com o resultado (função pura).
+// Só bloqueia se: modo "bloquear" + já se viu pelo menos 1 hash válido + o Linkvertise disse que este é falso.
+function antiBypassDecision(mode, proven, verdict) {
+  return { block: mode === 'enforce' && !!proven && verdict === false, hashProved: verdict === true };
 }
 
 // Registo em memória (desde o último reinício) para o painel de admin
@@ -2727,17 +2743,21 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
     return fail('Foste demasiado rápido. Completa o passo no Linkvertise e tenta outra vez.');
   }
   // Anti-bypass do Linkvertise: enforce = bloqueia | log = só regista | off = desligado
-  const abMode = (await getGateConfig()).abMode;
+  const abCfg = await getGateConfig();
+  const abMode = abCfg.abMode;
   let hashProved = false; // hash válido substitui a verificação por referrer
   if (LV_ANTIBYPASS_TOKEN && abMode !== 'off') {
     const hash = req.query.hash;
     const v = hash ? await verifyLinkvertiseHash(hash) : { result: 'invalid', detail: 'sem hash na ligação' };
     const verdict = v.result === 'valid' ? true : (v.result === 'invalid' ? false : 'error');
-    recordAntiBypass({ verdict, code, step: n, hasHash: !!hash, detail: v.detail });
-    if (abMode === 'enforce') {
-      if (verdict === false) return fail('Não foi possível validar o passo no Linkvertise. Volta a tentar.');
-      if (verdict === true) hashProved = true;
+    const dec = antiBypassDecision(abMode, abCfg.abProven, verdict);
+    const pending = abMode === 'enforce' && !abCfg.abProven && verdict !== true ? ' · (bloqueio ainda inativo: falta ver 1 hash válido)' : '';
+    recordAntiBypass({ verdict, code, step: n, hasHash: !!hash, detail: v.detail + pending });
+    if (verdict === true && !abCfg.abProven) {
+      GateConfig.updateOne({ key: 'main' }, { abProven: true }).then(invalidateGateConfig).catch(() => {});
     }
+    if (dec.block) return fail('Não foi possível validar o passo no Linkvertise. Volta a tentar.');
+    hashProved = dec.hashProved;
   }
   if (!hashProved) {
     // Verificação de referrer: o Linkvertise deve ter sido a origem do redirect.
@@ -2784,7 +2804,7 @@ app.get('/l/:code', async (req, res) => {
 // ─── Admin: anti-bypass do Linkvertise ─────────────────────────
 app.get('/api/admin/anti-bypass', adminAuth, async (req, res) => {
   const cfg = await getGateConfig(true);
-  res.json({ mode: cfg.abMode, tokenSet: !!LV_ANTIBYPASS_TOKEN, counts: abStats.counts, recent: abStats.recent });
+  res.json({ mode: cfg.abMode, proven: cfg.abProven, tokenSet: !!LV_ANTIBYPASS_TOKEN, counts: abStats.counts, recent: abStats.recent });
 });
 app.post('/api/admin/anti-bypass', adminAuth, async (req, res) => {
   const mode = req.body && req.body.mode;
