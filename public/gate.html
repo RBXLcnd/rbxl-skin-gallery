@@ -141,6 +141,12 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3400);
 }
 
+function rewardToast(st) {
+  if (!st || !st.reward) return;
+  const r = st.reward;
+  toast(r.type === 'percent' ? `🔥 Streak complete! ${r.percent}% fewer steps for ${r.days} day${r.days === 1 ? '' : 's'}.` : `🔥 Streak complete! You won ${r.slots} free ad-free link${r.slots === 1 ? '' : 's'}.`);
+}
+
 function cover() {
   if (S.hasImage) {
     const url = `/api/gate/${encodeURIComponent(CODE)}/image?v=${encodeURIComponent(S.imageVersion || 0)}`;
@@ -268,6 +274,7 @@ async function reveal() {
   if (r.status === 200 && r.data.targetUrl) {
     TARGET = r.data.targetUrl; REVEAL_INFO = '';
     render();
+    rewardToast(r.data.streak);
     $('result').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
@@ -287,6 +294,7 @@ async function skipWithPass() {
     REVEAL_INFO = d.spent ? `Used 1 ad-free link — ${d.unlimited ? 'unlimited' : `${fmt(d.remaining)} left`}.` : 'This link was already unlocked, no link was used.';
     await Promise.all([load(false), loadPass()]);
     render();
+    rewardToast(d.streak);
     $('result').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }

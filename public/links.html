@@ -119,6 +119,91 @@
     <div id="abRecent" style="margin-top:16px"></div>
   </div>
 
+  <div class="card" id="rwCard">
+    <div class="item-top">
+      <div>
+        <div class="item-label">🔥 Recompensa · Streak diário</div>
+        <div class="item-meta" id="rwStatus">A carregar…</div>
+      </div>
+    </div>
+    <div class="row" style="margin:14px 0 10px">
+      <button class="btn btn-ghost btn-sm" id="rwOn" onclick="setStreakEnabled(true)">Ligado</button>
+      <button class="btn btn-ghost btn-sm" id="rwOff" onclick="setStreakEnabled(false)">Desligado</button>
+    </div>
+    <div class="row">
+      <div class="field"><label>Dias seguidos</label><input class="input" id="rwDays" type="number" min="1" max="60"></div>
+      <div class="field"><label>Links por dia</label><input class="input" id="rwMin" type="number" min="1" max="50"></div>
+    </div>
+    <div class="field">
+      <label>Prémio</label>
+      <div class="row">
+        <button class="btn btn-ghost btn-sm" id="rwTypeSlot" onclick="setStreakType('slot')">🎁 Link(s) grátis</button>
+        <button class="btn btn-ghost btn-sm" id="rwTypePercent" onclick="setStreakType('percent')">⚡ % menos passos</button>
+      </div>
+    </div>
+    <div class="row" id="rwSlotRow">
+      <div class="field"><label>Quantos links grátis</label><input class="input" id="rwSlots" type="number" min="1" max="100"></div>
+    </div>
+    <div class="row" id="rwPercentRow" style="display:none">
+      <div class="field"><label>% de passos a menos</label><input class="input" id="rwPercent" type="number" min="1" max="100"></div>
+      <div class="field"><label>Durante quantos dias</label><input class="input" id="rwPercentDays" type="number" min="1" max="30"></div>
+    </div>
+    <div class="hint-box">Quem abrir (desbloquear) pelo menos <b>N links por dia</b> durante <b>X dias seguidos</b> ganha o prémio e o streak recomeça. Se falhar um dia, volta ao zero. O dia conta pelo fuso do site.</div>
+    <button class="btn btn-primary btn-full" onclick="saveStreak()">Guardar</button>
+    <div class="err" id="rwErr"></div>
+  </div>
+
+  <div class="card" id="invCard">
+    <div class="item-top">
+      <div>
+        <div class="item-label">👥 Recompensa · Convidar amigos</div>
+        <div class="item-meta" id="invStatus">A carregar…</div>
+      </div>
+    </div>
+    <div class="row" style="margin:14px 0 10px">
+      <button class="btn btn-ghost btn-sm" id="invOn" onclick="setInvEnabled(true)">Ligado</button>
+      <button class="btn btn-ghost btn-sm" id="invOff" onclick="setInvEnabled(false)">Desligado</button>
+    </div>
+    <div class="row">
+      <div class="field"><label>% de passos a menos por amigo</label><input class="input" id="invPercent" type="number" min="1" max="100"></div>
+      <div class="field"><label>Durante quantos dias</label><input class="input" id="invDays" type="number" min="1" max="30"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Links que o amigo tem de abrir</label><input class="input" id="invMin" type="number" min="1" max="50"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>A cada quantos amigos há prémio (0 = nunca)</label><input class="input" id="invBatch" type="number" min="0" max="100"></div>
+      <div class="field"><label>Links grátis por prémio</label><input class="input" id="invSlots" type="number" min="0" max="100"></div>
+    </div>
+    <div class="hint-box">O amigo tem de entrar pelo link de convite com uma conta Discord <b>nova</b> no site. Quando ele abre N links, quem o convidou ganha o desconto (soma com os de outros amigos, máx. 100%). De B em B amigos ganha links grátis.</div>
+    <button class="btn btn-primary btn-full" onclick="saveInvite()">Guardar</button>
+    <div class="err" id="invErr"></div>
+  </div>
+
+  <div class="card" id="wkCard">
+    <div class="item-top">
+      <div>
+        <div class="item-label">🏆 Recompensa · Top semanal de unlockers</div>
+        <div class="item-meta" id="wkStatus">A carregar…</div>
+      </div>
+    </div>
+    <div class="row" style="margin:14px 0 10px">
+      <button class="btn btn-ghost btn-sm" id="wkOn" onclick="setWkEnabled(true)">Ligado</button>
+      <button class="btn btn-ghost btn-sm" id="wkOff" onclick="setWkEnabled(false)">Desligado</button>
+    </div>
+    <div class="row">
+      <div class="field"><label>🥇 1º (% menos passos)</label><input class="input" id="wk1" type="number" min="0" max="100"></div>
+      <div class="field"><label>🥈 2º</label><input class="input" id="wk2" type="number" min="0" max="100"></div>
+      <div class="field"><label>🥉 3º</label><input class="input" id="wk3" type="number" min="0" max="100"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Durante quantos dias</label><input class="input" id="wkDays" type="number" min="1" max="30"></div>
+    </div>
+    <div class="hint-box">Todas as segundas às 00:00 (fuso do site) fecha a semana: os 3 que mais links desbloquearam com anúncios (links do passe não contam) ganham o desconto. Empate: ganha quem chegou primeiro a esse número. Se estiver desligado, a semana passa sem prémios.</div>
+    <button class="btn btn-primary btn-full" onclick="saveWeekly()">Guardar</button>
+    <div class="err" id="wkErr"></div>
+  </div>
+
   <div class="card" id="tagsCard">
     <div class="item-label">🏷️ Tags</div>
     <div class="item-meta" style="margin-bottom:12px">Cria tags e põe-nas nos links. As pessoas filtram e pesquisam por elas na página dos links.</div>
@@ -225,6 +310,7 @@ async function checkAuth() {
     loadLvStats();
     loadUnlockPeople('');
     loadAntiBypass();
+    loadStreak();
   }
 }
 
@@ -541,6 +627,94 @@ $('unlockSearch').addEventListener('keydown', e => {
 
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ── Recompensas (streak) ──────────────────────────────
+let RW = { type: 'slot', enabled: false };
+function paintStreak() {
+  $('rwOn').className = 'btn btn-sm ' + (RW.enabled ? 'btn-primary' : 'btn-ghost');
+  $('rwOff').className = 'btn btn-sm ' + (!RW.enabled ? 'btn-primary' : 'btn-ghost');
+  $('rwTypeSlot').className = 'btn btn-sm ' + (RW.type === 'slot' ? 'btn-primary' : 'btn-ghost');
+  $('rwTypePercent').className = 'btn btn-sm ' + (RW.type === 'percent' ? 'btn-primary' : 'btn-ghost');
+  $('rwSlotRow').style.display = RW.type === 'slot' ? 'flex' : 'none';
+  $('rwPercentRow').style.display = RW.type === 'percent' ? 'flex' : 'none';
+}
+function setStreakEnabled(v) { RW.enabled = v; paintStreak(); }
+function setStreakType(t) { RW.type = t; paintStreak(); }
+async function loadStreak() {
+  const d = await api('/api/admin/rewards-config');
+  if (d.error) { $('rwStatus').textContent = d.error; return; }
+  showInvite(d.invite);
+  showWeekly(d.weekly);
+  const s = d.streak;
+  RW = { enabled: s.enabled, type: s.type };
+  $('rwDays').value = s.days; $('rwMin').value = s.minLinks; $('rwSlots').value = s.slots;
+  $('rwPercent').value = s.percent; $('rwPercentDays').value = s.percentDays;
+  $('rwStatus').textContent = s.enabled
+    ? 'Ligado · ' + s.days + ' dias × ' + s.minLinks + ' link(s)/dia → ' + (s.type === 'percent' ? s.percent + '% menos passos durante ' + s.percentDays + ' dia(s)' : s.slots + ' link(s) grátis')
+    : 'Desligado';
+  paintStreak();
+}
+async function saveStreak() {
+  $('rwErr').style.display = 'none';
+  const d = await api('/api/admin/rewards-config', { method: 'POST', body: JSON.stringify({ streak: {
+    enabled: RW.enabled, type: RW.type,
+    days: $('rwDays').value, minLinks: $('rwMin').value, slots: $('rwSlots').value,
+    percent: $('rwPercent').value, percentDays: $('rwPercentDays').value
+  } }) });
+  if (d.error) return showErr('rwErr', d.error);
+  showToast('✅ Guardado');
+  loadStreak();
+}
+
+// ── Recompensas (convites) ───────────────────────────
+let INV = { enabled: false };
+function paintInv() {
+  $('invOn').className = 'btn btn-sm ' + (INV.enabled ? 'btn-primary' : 'btn-ghost');
+  $('invOff').className = 'btn btn-sm ' + (!INV.enabled ? 'btn-primary' : 'btn-ghost');
+}
+function setInvEnabled(v) { INV.enabled = v; paintInv(); }
+function showInvite(i) {
+  INV = { enabled: i.enabled };
+  $('invPercent').value = i.percent; $('invDays').value = i.days; $('invMin').value = i.minLinks;
+  $('invBatch').value = i.batch; $('invSlots').value = i.batchSlots;
+  $('invStatus').textContent = i.enabled
+    ? 'Ligado · cada amigo (abre ' + i.minLinks + ' link(s)) → ' + i.percent + '% menos passos por ' + i.days + ' dia(s)' + (i.batch > 0 && i.batchSlots > 0 ? ' · a cada ' + i.batch + ' amigos → ' + i.batchSlots + ' link(s) grátis' : '')
+    : 'Desligado';
+  paintInv();
+}
+async function saveInvite() {
+  $('invErr').style.display = 'none';
+  const d = await api('/api/admin/rewards-config', { method: 'POST', body: JSON.stringify({ invite: {
+    enabled: INV.enabled, percent: $('invPercent').value, days: $('invDays').value, minLinks: $('invMin').value,
+    batch: $('invBatch').value, batchSlots: $('invSlots').value
+  } }) });
+  if (d.error) return showErr('invErr', d.error);
+  showToast('✅ Guardado');
+  showInvite(d.invite);
+}
+
+// ── Recompensas (top semanal) ────────────────────────
+let WK = { enabled: false };
+function paintWk() {
+  $('wkOn').className = 'btn btn-sm ' + (WK.enabled ? 'btn-primary' : 'btn-ghost');
+  $('wkOff').className = 'btn btn-sm ' + (!WK.enabled ? 'btn-primary' : 'btn-ghost');
+}
+function setWkEnabled(v) { WK.enabled = v; paintWk(); }
+function showWeekly(w) {
+  WK = { enabled: w.enabled };
+  $('wk1').value = w.p1; $('wk2').value = w.p2; $('wk3').value = w.p3; $('wkDays').value = w.days;
+  $('wkStatus').textContent = w.enabled ? 'Ligado · 🥇 ' + w.p1 + '% · 🥈 ' + w.p2 + '% · 🥉 ' + w.p3 + '% menos passos por ' + w.days + ' dia(s)' : 'Desligado';
+  paintWk();
+}
+async function saveWeekly() {
+  $('wkErr').style.display = 'none';
+  const d = await api('/api/admin/rewards-config', { method: 'POST', body: JSON.stringify({ weekly: {
+    enabled: WK.enabled, p1: $('wk1').value, p2: $('wk2').value, p3: $('wk3').value, days: $('wkDays').value
+  } }) });
+  if (d.error) return showErr('wkErr', d.error);
+  showToast('✅ Guardado');
+  showWeekly(d.weekly);
 }
 
 // ── Tags ──────────────────────────────────────────────

@@ -58,9 +58,6 @@
 
   .thumb { flex-shrink: 0; width: 64px; height: 64px; border-radius: 10px; display: grid; place-items: center; font-size: 26px; background-size: cover; background-position: center; border: 1px solid var(--border); }
 
-  .thumb.img { background-size: contain; background-repeat: no-repeat; background-color: var(--surface2); }
-  .row.feat .thumb { width: 96px; height: 96px; }
-
   /* Etiquetas */
   .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
   .tag.pin { color: var(--pin); background: rgba(250,166,26,0.14); }
@@ -80,8 +77,6 @@
   .btn.ghost { background: var(--surface3); color: var(--text); border: 1px solid var(--border2); }
   .btn.ghost:hover { background: #2d2d46; }
   .btn[disabled] { opacity: .45; cursor: not-allowed; }
-  .btn.done[disabled] { opacity: 1; color: var(--like); background: rgba(87,242,135,0.10); border-color: rgba(87,242,135,0.25); }
-  .row.done .thumb, .row.done .info h3 .nm { opacity: .6; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
   /* Pesquisa e ordenação */
@@ -92,15 +87,6 @@
   .chip { background: transparent; border: 1px solid var(--border2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
   .chip:hover { color: var(--text); }
   .chip[aria-pressed="true"] { background: var(--blurple); border-color: var(--blurple); color: #fff; }
-
-  /* Tags */
-  .tagbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-  .tagbar[hidden] { display: none; }
-  .tagline { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-  .hero .tagline { margin-top: 10px; }
-  .tag.t { color: var(--muted); background: var(--surface3); border: 1px solid var(--border); cursor: pointer; font-family: inherit; }
-  .tag.t:hover { color: var(--text); border-color: var(--border2); }
-  .tag.t[aria-pressed="true"] { color: #fff; background: var(--blurple); border-color: var(--blurple); }
 
   /* Lista de links */
   .list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
@@ -169,6 +155,26 @@
   .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--surface3); border: 1px solid var(--border2); padding: 11px 18px; border-radius: 9px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
   .toast.show { opacity: 1; }
 
+  .streak { background: var(--surface); border: 1px solid var(--border2); border-radius: 16px; padding: 18px 20px; }
+  .streak h2 { margin-bottom: 2px; }
+  .streak .days { display: flex; gap: 6px; margin: 14px 0 10px; flex-wrap: wrap; }
+  .streak .d { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface3); color: var(--hint); font-size: 13px; font-weight: 700; }
+  .streak .d.on { background: rgba(250,166,26,0.18); color: var(--gold); }
+  .streak .d.gift { border: 1px dashed var(--border2); }
+  .streak .today { font-size: 14px; color: var(--muted); }
+  .streak .today b { color: var(--text); }
+  .invite { background: var(--surface); border: 1px solid var(--border2); border-radius: 16px; padding: 18px 20px; }
+  .invite .copyrow { display: flex; gap: 8px; margin: 12px 0 10px; }
+  .invite .copyrow input { flex: 1; min-width: 0; background: var(--surface2); border: 1px solid var(--border2); color: var(--gold); border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 13px; }
+  .invite .copyrow .btn { width: auto; flex-shrink: 0; }
+  .invite .stats { color: var(--muted); font-size: 14px; }
+  .invite .stats b { color: var(--text); }
+  .weekly { background: var(--surface); border: 1px solid var(--border2); border-radius: 16px; padding: 18px 20px; }
+  .weekly ol { list-style: none; display: grid; gap: 8px; margin: 14px 0 10px; }
+  .weekly li { display: grid; grid-template-columns: 30px 1fr auto auto; gap: 10px; align-items: center; background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 14px; }
+  .weekly .pct { color: var(--like); font-weight: 700; font-size: 13px; }
+  .weekly .cnt { color: var(--muted); font-size: 13px; }
+  .weekly .note { color: var(--muted); font-size: 13px; }
   .pbar { height: 6px; border-radius: 99px; background: var(--surface3); margin: 8px 0 2px; overflow: hidden; }
   .pbar i { display: block; height: 100%; border-radius: 99px; background: var(--blurple); }
   .pbar.done i { background: var(--like); }
@@ -234,7 +240,7 @@
     <section class="hero" id="hero" aria-label="Pick of the day"></section>
 
     <div class="tools">
-      <input class="search" id="search" type="search" placeholder="Search links or tags" aria-label="Search links or tags" autocomplete="off">
+      <input class="search" id="search" type="search" placeholder="Search links" aria-label="Search links" autocomplete="off">
       <div class="sorts" id="sorts" role="group" aria-label="Sort links">
         <button class="chip" type="button" data-sort="unlocked" aria-pressed="true">Most unlocked</button>
         <button class="chip" type="button" data-sort="liked" aria-pressed="false">Most liked</button>
@@ -243,14 +249,18 @@
       </div>
     </div>
 
-    <div class="tagbar" id="tagbar" role="group" aria-label="Filter by tag" hidden></div>
-
     <ul class="list" id="list"></ul>
     <button class="btn ghost more" id="more" type="button" hidden></button>
 
+    <section id="streak" hidden style="margin-top:34px"></section>
+
+    <section id="weekly" hidden style="margin-top:34px"></section>
+
+    <section id="invite" hidden style="margin-top:34px"></section>
+
     <section id="progress" hidden style="margin-top:34px">
       <h2>Your links</h2>
-      <p class="sub">The links you have already unlocked, saved on your Discord account.</p>
+      <p class="sub">The progress of every link you started, saved automatically on your Discord account.</p>
       <ul class="list" id="progressList"></ul>
     </section>
   </main>
@@ -331,14 +341,14 @@ const plural = (n, w) => `${fmt(n)} ${w}${Number(n) === 1 ? '' : 's'}`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let LINKS = [];
-let TAGS = [];
-let TAG_BY_ID = new Map();
 let EVENT = null;
 let FEAT_PCT = 50;
+let STREAK_RULE = null;
+let INVITE_RULE = null;
 let LINKS_STATE = 'loading';           // loading | ok | error
 let PROGRESS = [];
 let ME = { loggedIn: false, tiers: [], firstBonus: { minSlots: 3, extra: 1 } };
-const state = { sort: 'unlocked', query: '', expanded: false, tag: '' };
+const state = { sort: 'unlocked', query: '', expanded: false };
 const rbx = { step: 'idle', name: '', code: '', busy: false };
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -364,19 +374,11 @@ function toast(msg) {
 /* ═════════ LINKS ═════════ */
 const nameOf = (l) => l.name || `Link ${l.code}`;
 const isPassUnlocked = (l) => !!(ME.loggedIn && (ME.unlockedCodes || []).includes(l.code));
-// Já desbloqueado por esta pessoa: no site (revealed/done) ou com o passe
-const isUnlockedByMe = (l) => !!(ME.loggedIn && (isPassUnlocked(l) || PROGRESS.some((p) => p.code === l.code && (p.revealed || p.done))));
-
-// Botões do cartão: se já desbloqueou, fica bloqueado a dizer que já foi desbloqueado
-function actionsHtml(l, compact) {
-  if (isUnlockedByMe(l)) return '<button class="btn ghost done" type="button" disabled aria-disabled="true">✅ Already unlocked</button>';
-  return `<a class="btn primary" href="/l/${esc(l.code)}">${compact ? 'Unlock' : 'Start unlocking'}</a>\n          ${skipBtn(l, compact)}`;
-}
 
 function thumb(l) {
   if (l.hasImage) {
     const url = `/api/gate/${encodeURIComponent(l.code)}/image?v=${encodeURIComponent(l.imageVersion || 0)}`;
-    return `<div class="thumb img" style="background-image:url('${esc(url)}')" aria-hidden="true"></div>`;
+    return `<div class="thumb" style="background-image:url('${esc(url)}')" aria-hidden="true"></div>`;
   }
   const hue = [...String(l.code)].reduce((a, c) => a + c.charCodeAt(0), 0) * 37 % 360;
   const bg = `linear-gradient(135deg, hsl(${hue} 70% 42%), hsl(${(hue + 40) % 360} 75% 30%))`;
@@ -394,25 +396,7 @@ function tagsFor(l) {
   const t = [];
   if (l.pinned) t.push('<span class="tag pin">📌 Pick of the day</span>');
   if (l.featured) t.push(`<span class="tag feat">⭐ Featured${FEAT_PCT ? ` · −${FEAT_PCT}% steps` : ''}</span>`);
-  if (isUnlockedByMe(l)) t.push('<span class="tag best">✅ Unlocked</span>');
   return t.join(' ');
-}
-
-const tagNames = (l) => (l.tags || []).map((id) => TAG_BY_ID.get(id)).filter(Boolean);
-function tagPills(l) {
-  const ids = (l.tags || []).filter((id) => TAG_BY_ID.has(id));
-  if (!ids.length) return '';
-  return `<div class="tagline">${ids.map((id) => `<button class="tag t" type="button" data-tag="${esc(id)}" aria-pressed="${state.tag === id}">#${esc(TAG_BY_ID.get(id))}</button>`).join('')}</div>`;
-}
-function renderTagbar() {
-  const bar = $('tagbar');
-  const used = new Set(LINKS.flatMap((l) => l.tags || []));
-  const list = TAGS.filter((t) => used.has(t.id));
-  if (state.tag && !used.has(state.tag)) state.tag = '';
-  bar.hidden = !list.length;
-  if (!list.length) { bar.innerHTML = ''; return; }
-  bar.innerHTML = `<button class="chip" type="button" data-tag="" aria-pressed="${!state.tag}">All</button>` +
-    list.map((t) => `<button class="chip" type="button" data-tag="${esc(t.id)}" aria-pressed="${state.tag === t.id}">#${esc(t.name)}</button>`).join('');
 }
 
 function skipBtn(l, compact) {
@@ -422,8 +406,7 @@ function skipBtn(l, compact) {
 
 function sorted() {
   const by = {
-    // predefinida: os que a pessoa ainda não desbloqueou primeiro, depois os mais desbloqueados
-    unlocked: (a, b) => (isUnlockedByMe(a) - isUnlockedByMe(b)) || (b.clicks || 0) - (a.clicks || 0),
+    unlocked: (a, b) => (b.clicks || 0) - (a.clicks || 0),
     liked:    (a, b) => (b.likes || 0) - (a.likes || 0) || (b.clicks || 0) - (a.clicks || 0),
     new:      (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
     steps:    (a, b) => a.steps - b.steps || (b.clicks || 0) - (a.clicks || 0),
@@ -444,9 +427,8 @@ function renderLinks() {
   }
 
   const all = sorted();
-  const q = state.query.trim().toLowerCase().replace(/^#/, '');
-  const byTag = state.tag ? all.filter((l) => (l.tags || []).includes(state.tag)) : all;
-  const matches = q ? byTag.filter((l) => nameOf(l).toLowerCase().includes(q) || tagNames(l).some((n) => n.toLowerCase().includes(q))) : byTag;
+  const q = state.query.trim().toLowerCase();
+  const matches = q ? all.filter((l) => nameOf(l).toLowerCase().includes(q)) : all;
 
   const pin = matches.find((l) => l.pinned) || null;
   const feat = matches.find((l) => l.featured && l !== pin) || null;
@@ -462,37 +444,37 @@ function renderLinks() {
         <h2>${esc(nameOf(pin))}</h2>
         <div class="steps">${stepsHtml(pin)}</div>
         ${statsHtml(pin)}
-        ${tagPills(pin)}
         <div class="actions">
-          ${actionsHtml(pin, false)}
+          <a class="btn primary" href="/l/${esc(pin.code)}">Start unlocking</a>
+          ${skipBtn(pin, false)}
         </div>
       </div>`;
   }
 
-  const limit = state.expanded || q || state.tag ? rows.length : Math.max(0, PAGE_SIZE - (pin ? 1 : 0));
+  const limit = state.expanded || q ? rows.length : Math.max(0, PAGE_SIZE - (pin ? 1 : 0));
   const shown = rows.slice(0, limit);
   if (!all.length) {
     list.innerHTML = '<li class="note">No links yet. New links appear here as soon as they are added.</li>';
   } else if (!matches.length) {
-    list.innerHTML = '<li class="note">No link matches your search or tag. Clear the filters to see all links.</li>';
+    list.innerHTML = `<li class="note">No link matches “${esc(state.query)}”. Clear the search to see all links.</li>`;
   } else {
     list.innerHTML = shown.map((l) => `
-      <li class="row ${l.featured ? 'feat' : ''} ${isUnlockedByMe(l) ? 'done' : ''}">
+      <li class="row ${l.featured ? 'feat' : ''}">
         ${thumb(l)}
         <div class="info">
-          <h3><span class="nm">${esc(nameOf(l))}</span> ${tagsFor(l)}</h3>
+          <h3>${esc(nameOf(l))} ${tagsFor(l)}</h3>
           <div class="steps">${stepsHtml(l)}</div>
           ${statsHtml(l)}
-          ${tagPills(l)}
         </div>
         <div class="actions">
-          ${actionsHtml(l, true)}
+          <a class="btn primary" href="/l/${esc(l.code)}">Unlock</a>
+          ${skipBtn(l, true)}
         </div>
       </li>`).join('');
   }
 
   const hidden = rows.length - shown.length;
-  more.hidden = hidden <= 0 || q.length > 0 || !!state.tag;
+  more.hidden = hidden <= 0 || q.length > 0;
   more.textContent = `Show ${plural(hidden, 'more link')}`;
 }
 
@@ -518,12 +500,12 @@ async function loadLinks() {
   const r = await api('/api/passes/links');
   if (r.status !== 200) { if (LINKS_STATE !== 'ok') LINKS_STATE = 'error'; renderLinks(); return; }
   LINKS = r.data.links || [];
-  TAGS = r.data.tags || [];
-  TAG_BY_ID = new Map(TAGS.map((t) => [t.id, t.name]));
   EVENT = r.data.event || null;
   FEAT_PCT = r.data.featuredPercent || 50;
+  STREAK_RULE = r.data.streakRule || null;
+  INVITE_RULE = r.data.inviteRule || null;
   LINKS_STATE = 'ok';
-  renderEvent(); renderTagbar(); renderLinks(); renderProgress();
+  renderEvent(); renderLinks(); renderStreak(); renderInvite();
 }
 
 /* 💎 Skip steps */
@@ -541,6 +523,7 @@ async function skipLink(code) {
       : 'This link was already unlocked, no link was used.';
     const a = $('dlgLink'); a.href = d.targetUrl; a.textContent = d.targetUrl;
     $('unlockDlg').showModal();
+    rewardToast(d.streak);
     await Promise.all([loadMe(), loadLinks()]);
     return;
   }
@@ -558,6 +541,81 @@ const tiers = () => ME.tiers || [];
 function bestTier() {
   const fin = tiers().filter((t) => !t.unlimited && t.slots > 0);
   return fin.length ? fin.reduce((a, b) => (b.robux / b.slots < a.robux / a.slots ? b : a)) : null;
+}
+
+/* 🔥 Streak */
+function rewardText(rule) {
+  return rule.type === 'percent'
+    ? `${rule.percent}% fewer steps for ${rule.percentDays} day${rule.percentDays === 1 ? '' : 's'}`
+    : `${rule.slots} free ad-free link${rule.slots === 1 ? '' : 's'}`;
+}
+function renderStreak() {
+  const el = $('streak');
+  const rule = ME.loggedIn ? (ME.rewards && ME.rewards.streak.rule) : STREAK_RULE;
+  if (!rule) { el.hidden = true; return; }
+  el.hidden = false;
+  const head = `<h2>🔥 ${rule.days}-day streak</h2>
+    <p class="sub">Open at least ${rule.minLinks} link${rule.minLinks === 1 ? '' : 's'} a day for ${rule.days} days in a row and win <b>${esc(rewardText(rule))}</b>.</p>`;
+  if (!ME.loggedIn) { el.innerHTML = `<div class="streak">${head}<a class="btn primary" href="${LOGIN_URL}">Log in to start</a></div>`; return; }
+  const st = ME.rewards.streak;
+  const dots = Array.from({ length: Math.min(rule.days, 60) }, (_, i) =>
+    `<span class="d ${i < st.current ? 'on' : ''} ${i === rule.days - 1 ? 'gift' : ''}">${i === rule.days - 1 ? '🎁' : (i < st.current ? '✓' : i + 1)}</span>`).join('');
+  const today = st.doneToday ? `<b>Today counts ✓</b> Come back tomorrow to keep it going.`
+    : `Today: <b>${Math.min(st.todayCount, rule.minLinks)}/${rule.minLinks}</b> links opened.`;
+  const disc = (ME.rewards.discounts || []).map((d) => `<p class="today">⚡ <b>${d.percent}% fewer steps</b> active until ${new Date(d.endsAt).toLocaleString()}</p>`).join('');
+  el.innerHTML = `<div class="streak">${head}<div class="days">${dots}</div><p class="today">${today}</p>${disc}</div>`;
+}
+/* 🏆 Top semanal */
+let WEEKLY = null;
+const MEDAL = ['🥇', '🥈', '🥉'];
+async function loadWeekly() {
+  const r = await api('/api/passes/weekly');
+  WEEKLY = r.status === 200 ? r.data : null;
+  renderWeekly();
+}
+function renderWeekly() {
+  const el = $('weekly');
+  const w = WEEKLY;
+  if (!w || !w.rule) { el.hidden = true; return; }
+  el.hidden = false;
+  const left = new Date(w.endsAt).getTime() - Date.now();
+  const d = Math.floor(left / 86400000), h = Math.floor((left % 86400000) / 3600000);
+  const days = w.rule.days;
+  const rows = w.top.length ? w.top.map((t) => `<li><span>${MEDAL[t.rank - 1]}</span><span>${esc(t.discordTag)}</span><span class="cnt">${fmt(t.count)} unlocked</span><span class="pct">${t.percent}% off</span></li>`).join('')
+    : '<li><span>🏁</span><span>Nobody yet. Be the first this week!</span><span></span><span></span></li>';
+  const mine = ME.loggedIn ? (w.mine ? `You are <b>#${w.mine.rank}</b> with ${fmt(w.mine.count)} unlocked.` : 'Unlock a link with ads to enter the ranking.') : `<a href="${LOGIN_URL}">Log in</a> to see your rank.`;
+  const last = w.last && w.last.winners.length ? `<p class="note" style="margin-top:6px">Last week: ${w.last.winners.map((x) => `${MEDAL[x.rank - 1]} ${esc(x.discordTag)}`).join(' · ')}</p>` : '';
+  $('weekly').innerHTML = `<div class="weekly"><h2>🏆 Weekly top unlockers</h2>
+    <p class="sub">The 3 people who unlock the most links (with ads) each week win fewer steps for ${days} day${days === 1 ? '' : 's'}: ${MEDAL[0]} ${w.rule.p1}% · ${MEDAL[1]} ${w.rule.p2}% · ${MEDAL[2]} ${w.rule.p3}%. The week ends in <b>${d}d ${h}h</b> (Monday 00:00).</p>
+    <ol>${rows}</ol><p class="note">${mine}</p>${last}</div>`;
+}
+
+/* 👥 Convites */
+function renderInvite() {
+  const el = $('invite');
+  const rule = ME.loggedIn ? (ME.rewards && ME.rewards.invites && ME.rewards.invites.rule) : INVITE_RULE;
+  if (!rule) { el.hidden = true; return; }
+  el.hidden = false;
+  const batch = rule.batch > 0 && rule.batchSlots > 0
+    ? ` Every ${rule.batch} friends also win <b>${rule.batchSlots} free ad-free link${rule.batchSlots === 1 ? '' : 's'}</b>.` : '';
+  const head = `<h2>👥 Invite friends</h2>
+    <p class="sub">Each friend who joins with your link and opens ${rule.minLinks} link${rule.minLinks === 1 ? '' : 's'} gives you <b>${rule.percent}% fewer steps for ${rule.days} day${rule.days === 1 ? '' : 's'}</b>. Discounts stack.${batch}</p>`;
+  if (!ME.loggedIn) { el.innerHTML = `<div class="invite">${head}<a class="btn primary" href="${LOGIN_URL}">Log in to get your invite link</a></div>`; return; }
+  const inv = ME.rewards.invites;
+  const url = location.origin + inv.path;
+  const next = inv.untilBatch ? ` · <b>${inv.untilBatch}</b> more for a free link` : '';
+  el.innerHTML = `<div class="invite">${head}
+    <div class="copyrow"><input id="inviteUrl" readonly value="${esc(url)}" aria-label="Your invite link"><button class="btn primary" id="inviteCopy" type="button">Copy</button></div>
+    <p class="stats"><b>${fmt(inv.qualified)}</b> friend${inv.qualified === 1 ? '' : 's'} counted · ${fmt(Math.max(0, inv.joined - inv.qualified))} waiting to open links${next}</p></div>`;
+  $('inviteCopy').onclick = () => {
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+      .then(() => toast('Invite link copied'), () => { $('inviteUrl').select(); toast('Select the link and copy it'); });
+  };
+}
+function rewardToast(streak) {
+  if (!streak || !streak.reward) return;
+  const r = streak.reward;
+  toast(r.type === 'percent' ? `🔥 Streak complete! ${r.percent}% fewer steps for ${r.days} day${r.days === 1 ? '' : 's'}.` : `🔥 Streak complete! You won ${r.slots} free ad-free link${r.slots === 1 ? '' : 's'}.`);
 }
 
 function renderMe() {
@@ -744,31 +802,24 @@ function renderProgress() {
   const sec = $('progress');
   sec.hidden = !ME.loggedIn;
   if (!ME.loggedIn) return;
-
-  // Só links já desbloqueados: completados no site (revealed) ou com o passe
-  const byCode = new Map(LINKS.map((l) => [l.code, l]));
-  const items = new Map();
-  PROGRESS.filter((p) => p.revealed || p.done).forEach((p) => items.set(p.code, { code: p.code, name: p.name || p.label, at: p.updatedAt }));
-  (ME.unlockedCodes || []).forEach((code) => { if (!items.has(code)) items.set(code, { code, name: '', at: null }); });
-
-  const list = [...items.values()]
-    .filter((i) => LINKS_STATE !== 'ok' || byCode.has(i.code)) // links apagados não aparecem
-    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-
-  if (!list.length) {
-    $('progressList').innerHTML = '<li class="note">You haven’t unlocked any link yet.<br>Links you unlock will appear here.</li>';
+  if (!PROGRESS.length) {
+    $('progressList').innerHTML = '<li class="note">You haven’t started any links yet.<br>Progress will appear here as soon as you start one.</li>';
     return;
   }
-  $('progressList').innerHTML = list.map((i) => {
-    const l = byCode.get(i.code) || { code: i.code };
-    const title = i.name || nameOf(l);
+  $('progressList').innerHTML = PROGRESS.map((p) => {
+    const total = Math.max(1, p.totalSteps);
+    const pct = Math.min(100, Math.round((p.completedSteps / total) * 100));
+    const ready = p.done || p.revealed;
+    const chip = p.revealed ? '<span class="tag best">Unlocked</span>'
+      : p.done ? '<span class="tag best">Complete</span>'
+      : `<span class="tag pin">${fmt(p.completedSteps)}/${fmt(total)} steps</span>`;
     return `<li class="row">
-      ${thumb(l)}
       <div class="info">
-        <h3>${esc(title)} <span class="tag best">Unlocked</span></h3>
-        ${i.at ? `<div class="stats"><span>Updated ${esc(new Date(i.at).toLocaleString('en-US'))}</span></div>` : ''}
+        <h3>${esc(p.name || p.label || `Link ${p.code}`)} ${chip}</h3>
+        <div class="pbar ${ready ? 'done' : ''}"><i style="width:${ready ? 100 : pct}%"></i></div>
+        <div class="stats"><span>Updated ${esc(new Date(p.updatedAt).toLocaleString('en-US'))}</span></div>
       </div>
-      <div class="actions"><a class="btn primary" href="/l/${esc(i.code)}">View link</a></div>
+      <div class="actions"><a class="btn ${ready ? 'primary' : 'ghost'}" href="/l/${esc(p.code)}">${ready ? 'View link' : 'Continue'}</a></div>
     </li>`;
   }).join('');
 }
@@ -782,7 +833,7 @@ async function loadMe() {
   } else {
     PROGRESS = [];
   }
-  renderUser(); renderMe(); renderTiers(); renderRoblox(); renderLinks(); renderProgress();
+  renderUser(); renderMe(); renderTiers(); renderRoblox(); renderLinks(); renderProgress(); renderStreak(); renderInvite(); loadWeekly();
 }
 
 /* ═════════ Eventos da página ═════════ */
@@ -795,13 +846,6 @@ $('sorts').addEventListener('click', (e) => {
 });
 $('more').addEventListener('click', () => { state.expanded = true; renderLinks(); });
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tag]');
-  if (t) {
-    const id = t.dataset.tag;
-    state.tag = !id || state.tag === id ? '' : id;
-    renderTagbar(); renderLinks();
-    return;
-  }
   const b = e.target.closest('[data-skip]');
   if (b) skipLink(b.dataset.skip);
 });
@@ -810,7 +854,7 @@ $('logout').addEventListener('click', async () => {
   ME = { loggedIn: false, tiers: ME.tiers, firstBonus: ME.firstBonus };
   rbx.step = 'idle';
   PROGRESS = [];
-  renderUser(); renderMe(); renderRoblox(); renderLinks(); renderProgress();
+  renderUser(); renderMe(); renderRoblox(); renderLinks(); renderProgress(); renderStreak();
 });
 $('dlgCopy').addEventListener('click', () => {
   (navigator.clipboard ? navigator.clipboard.writeText($('dlgLink').href) : Promise.reject())
