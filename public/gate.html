@@ -1,109 +1,323 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Link Bloqueado</title>
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<title>Unlock link — RBXL Skin Gallery</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@500;700;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg:      #0d0d1a; --surface: #13132a; --surface2: #1a1a35;
-    --border:  #2a2a4a; --border2: #3a3a60;
-    --text:    #e8e8ff; --muted: #8888aa; --hint: #555577;
-    --accent:  #7289da; --accent2: #9b59b6;
-    --like:    #43b581; --danger: #ed4245; --warn: #f0a500;
-    --radius:  12px;
+    --bg: #0c0c14; --surface: #13131f; --surface2: #1c1c2e; --surface3: #242438;
+    --border: rgba(255,255,255,0.07); --border2: rgba(255,255,255,0.13);
+    --text: #eeeeff; --muted: rgba(238,238,255,0.55); --hint: rgba(238,238,255,0.32);
+    --blurple: #5865F2; --gold: #FAA61A; --feat: #EB459E; --like: #57F287; --event: #FEE75C; --danger: #ED4245;
+    --radius: 14px;
   }
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; min-height: 100vh; }
-  body { display: flex; align-items: center; justify-content: center; padding: 20px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px 24px; max-width: 420px; width: 100%; text-align: center; }
-  .title { font-family: Syne, sans-serif; font-weight: 800; font-size: 22px; margin-bottom: 6px; }
-  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
-  .steps { display: flex; gap: 6px; justify-content: center; margin-bottom: 24px; }
-  .dot { width: 100%; height: 6px; border-radius: 3px; background: var(--border); }
-  .dot.done { background: var(--like); }
-  .dot.current { background: var(--accent); }
-  .step-label { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: none; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; font-weight: 600; width: 100%; padding: 13px 20px; font-size: 15px; text-decoration: none; transition: opacity 0.15s, transform 0.1s; }
-  .btn:active { transform: scale(0.98); }
-  .btn-primary { background: var(--accent); color: #fff; }
-  .btn-primary:hover { opacity: 0.9; }
-  .btn-success { background: var(--like); color: #fff; }
-  .link-box { margin-top: 18px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; word-break: break-all; font-size: 13px; color: var(--accent); }
-  .copy-row { display: flex; gap: 8px; margin-top: 12px; }
-  .copy-row .btn { padding: 10px; font-size: 13px; }
-  .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
-  .msg { font-size: 13px; color: var(--muted); margin-top: 14px; }
-  .error { color: var(--danger); font-size: 14px; margin-top: 16px; }
-  .spinner { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; margin: 20px auto; animation: spin 0.8s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  html { background: var(--bg); }
+  body { color: var(--text); font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.5; min-height: 100vh; padding: 24px 16px 70px; }
+  a { color: inherit; text-decoration: none; }
+  :focus-visible { outline: 2px solid var(--blurple); outline-offset: 2px; border-radius: 6px; }
+  .wrap { max-width: 520px; margin: 0 auto; }
+  .back { display: inline-block; color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+  .back:hover { color: var(--text); }
+
+  /* Evento / destaque */
+  .banner { display: none; align-items: center; gap: 10px; border-radius: 12px; padding: 11px 14px; margin-bottom: 14px; font-size: 14px; }
+  .banner.on { display: flex; }
+  .banner.event { background: rgba(254,231,92,0.08); border: 1px solid rgba(254,231,92,0.28); }
+  .banner.event b { color: var(--event); }
+  .banner.feat { background: rgba(235,69,158,0.1); border: 1px solid rgba(235,69,158,0.3); }
+  .banner.feat b { color: var(--feat); }
+  .banner .when { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+
+  /* Cartão principal */
+  .card { background: var(--surface); border: 1px solid var(--border2); border-radius: 18px; overflow: hidden; }
+  .cover { position: relative; aspect-ratio: 16 / 10; background: var(--surface2); display: grid; place-items: center; overflow: hidden; }
+  .cover .bg { position: absolute; inset: -20px; background-size: cover; background-position: center; filter: blur(26px) brightness(.55); transform: scale(1.1); }
+  .cover img { position: relative; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
+  .cover .ph { position: relative; font-size: 64px; }
+  .cover .shade { position: absolute; left: 0; right: 0; bottom: 0; height: 40%; background: linear-gradient(to top, var(--surface), transparent); pointer-events: none; }
+  .body { padding: 4px 22px 24px; margin-top: -6px; position: relative; }
+  h1 { font-family: Syne, sans-serif; font-weight: 800; font-size: 28px; line-height: 1.15; letter-spacing: -0.01em; }
+  .tagrow { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: var(--surface3); color: var(--muted); border: 1px solid var(--border); }
+  .tag.feat { color: var(--feat); background: rgba(235,69,158,0.14); border-color: transparent; }
+  .tag.ok { color: var(--like); background: rgba(87,242,135,0.13); border-color: transparent; }
+  .stats { display: flex; gap: 16px; color: var(--muted); font-size: 13px; margin-top: 10px; flex-wrap: wrap; }
+
+  /* Progresso */
+  .progress { margin-top: 22px; }
+  .progress .top { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--muted); }
+  .progress .top b { color: var(--text); font-family: Syne, sans-serif; font-size: 18px; }
+  .progress .top s { color: var(--hint); }
+  .progress .top .cut { color: var(--like); font-weight: 700; }
+  .bar { height: 8px; border-radius: 99px; background: var(--surface3); margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: var(--blurple); transition: width .4s; }
+  .bar.done i { background: var(--like); }
+
+  .steps { list-style: none; display: grid; gap: 8px; margin-top: 16px; }
+  .step { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 12px; background: var(--surface2); border: 1px solid var(--border); border-radius: 11px; padding: 10px 14px; font-size: 14px; }
+  .step .n { width: 32px; height: 32px; border-radius: 50%; background: var(--surface3); display: grid; place-items: center; font-family: Syne, sans-serif; font-weight: 800; font-size: 14px; color: var(--muted); }
+  .step.done .n { background: rgba(87,242,135,0.15); color: var(--like); }
+  .step.cur { border-color: var(--blurple); background: rgba(88,101,242,0.1); }
+  .step.cur .n { background: var(--blurple); color: #fff; }
+  .step .st { font-size: 12px; color: var(--hint); }
+  .step.done .st { color: var(--like); font-weight: 700; }
+  .step.cur .st { color: var(--text); font-weight: 700; }
+  .step.lock { opacity: .6; }
+
+  /* Botões */
+  .actions { display: grid; gap: 10px; margin-top: 20px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 15px; padding: 14px 18px; border-radius: 11px; transition: filter .15s, background .15s; width: 100%; }
+  .btn.primary { background: var(--blurple); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.good { background: var(--like); color: #0c0c14; }
+  .btn.good:hover { filter: brightness(1.06); }
+  .btn.ghost { background: var(--surface3); color: var(--text); border: 1px solid var(--border2); font-size: 14px; padding: 12px 16px; }
+  .btn.ghost:hover { background: #2d2d46; }
+  .btn[disabled] { opacity: .5; cursor: not-allowed; }
+  .or { text-align: center; color: var(--hint); font-size: 12px; }
+  .note { color: var(--hint); font-size: 12px; text-align: center; margin-top: 14px; line-height: 1.5; }
+
+  /* Link desbloqueado */
+  .result { display: none; margin-top: 20px; background: rgba(87,242,135,0.07); border: 1px solid rgba(87,242,135,0.3); border-radius: 12px; padding: 16px; }
+  .result.on { display: block; }
+  .result h2 { font-family: Syne, sans-serif; font-size: 18px; margin-bottom: 4px; }
+  .result .info { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .urlbox { display: block; background: var(--surface2); border: 1px solid var(--border2); border-radius: 10px; padding: 12px 14px; color: var(--gold); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .result .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .result .row .btn { font-size: 14px; padding: 11px 12px; }
+
+  .msg { text-align: center; padding: 60px 20px; color: var(--muted); }
+  .msg h1 { font-size: 24px; color: var(--text); margin-bottom: 8px; }
+  .msg .btn { width: auto; margin-top: 16px; display: inline-flex; }
+
+  .skeleton { height: 360px; border-radius: 18px; background: linear-gradient(90deg, var(--surface) 25%, var(--surface2) 50%, var(--surface) 75%); background-size: 200% 100%; animation: sh 1.4s infinite; }
+  @keyframes sh { to { background-position: -200% 0; } }
+
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--surface3); border: 1px solid var(--border2); padding: 11px 18px; border-radius: 9px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; max-width: calc(100vw - 32px); text-align: center; }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 480px) { h1 { font-size: 24px; } .body { padding: 4px 16px 20px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
-  <div class="card" id="card">
-    <div class="spinner"></div>
-  </div>
+<div class="wrap">
+  <a class="back" href="/passes">← All links</a>
+
+  <div class="banner event" id="event" role="status"></div>
+  <div class="banner feat" id="featBanner" role="status"></div>
+
+  <main id="view"><div class="skeleton" aria-hidden="true"></div></main>
+</div>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
-const code = location.pathname.split('/l/')[1];
-const cardEl = document.getElementById('card');
+const CODE = decodeURIComponent(location.pathname.split('/').filter(Boolean)[1] || '');
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n).toLocaleString('en-US');
+const plural = (n, w) => `${fmt(n)} ${w}${Number(n) === 1 ? '' : 's'}`;
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S = null;          // estado do link (/api/gate/:code/status)
+let PASS = null;       // o meu passe (/api/passes/me)
+let TARGET = null;     // link final, depois de revelado
+let REVEAL_INFO = '';  // texto extra no resultado (ex.: "Used 1 ad-free link")
+let busy = false;
+
+async function api(path, opts = {}) {
+  try {
+    const res = await fetch(path, { credentials: 'same-origin', ...opts });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  } catch (e) {
+    return { status: 0, data: { error: 'Network error. Check your connection and try again.' } };
+  }
+}
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3400);
 }
 
-function renderError(msg) {
-  cardEl.innerHTML = `<div class="title">Ups</div><div class="error">${escapeHtml(msg)}</div>`;
+function cover() {
+  if (S.hasImage) {
+    const url = `/api/gate/${encodeURIComponent(CODE)}/image?v=${encodeURIComponent(S.imageVersion || 0)}`;
+    return `<div class="cover"><div class="bg" style="background-image:url('${esc(url)}')"></div><img src="${esc(url)}" alt="${esc(S.name || '')}"><div class="shade"></div></div>`;
+  }
+  const hue = [...String(CODE)].reduce((a, c) => a + c.charCodeAt(0), 0) * 37 % 360;
+  const bg = `linear-gradient(135deg, hsl(${hue} 70% 42%), hsl(${(hue + 40) % 360} 75% 28%))`;
+  return `<div class="cover" style="background-image:${bg}"><span class="ph" aria-hidden="true">🔗</span><div class="shade"></div></div>`;
 }
 
-function renderSteps(data) {
-  const { totalSteps, completedSteps, label } = data;
-  const dots = Array.from({ length: totalSteps }, (_, i) => {
-    const cls = i < completedSteps ? 'done' : (i === completedSteps ? 'current' : '');
-    return `<div class="dot ${cls}"></div>`;
-  }).join('');
-  const nextStep = completedSteps + 1;
-  cardEl.innerHTML = `
-    <div class="title">Link Bloqueado</div>
-    <div class="subtitle">${label ? escapeHtml(label) : 'Completa os passos abaixo para desbloquear o link'}</div>
-    <div class="steps">${dots}</div>
-    <div class="step-label">Passo ${Math.min(nextStep, totalSteps)} de ${totalSteps}</div>
-    <a class="btn btn-primary" href="/api/gate/${code}/step/${nextStep}/go">Avançar</a>
-    <div class="msg">Vais ser levado a um Linkvertise. Depois de o completares, voltas aqui automaticamente.</div>
-    <div class="msg"><a href="/profile" style="color:var(--accent)">See my progress on all links →</a></div>
-  `;
+function stepsList() {
+  const rows = [];
+  for (let i = 1; i <= S.totalSteps; i++) {
+    const done = S.done || i <= S.completedSteps;
+    const cur = !done && i === S.completedSteps + 1;
+    rows.push(`<li class="step ${done ? 'done' : cur ? 'cur' : 'lock'}">
+      <span class="n">${done ? '✓' : i}</span>
+      <span>Step ${i}</span>
+      <span class="st">${done ? 'Done' : cur ? 'Next' : 'Locked'}</span></li>`);
+  }
+  return `<ul class="steps">${rows.join('')}</ul>`;
 }
 
-function renderReveal() {
-  fetch(`/api/gate/${code}/reveal`).then(r => r.json()).then(data => {
-    if (data.error) return renderError(data.error);
-    cardEl.innerHTML = `
-      <div class="title">Desbloqueado! 🎉</div>
-      <div class="subtitle">Aqui está o teu link:</div>
-      <div class="link-box" id="finalLink">${escapeHtml(data.targetUrl)}</div>
-      <div class="copy-row">
-        <a class="btn btn-success" style="flex:1" href="${escapeHtml(data.targetUrl)}" target="_blank" rel="noopener">Abrir link</a>
-        <button class="btn btn-ghost" id="copyBtn" style="flex:1">Copiar</button>
+function passButton() {
+  if (S.done) return '';
+  if (!PASS || !PASS.loggedIn) return '';
+  if (PASS.unlimited || (PASS.remaining || 0) > 0) {
+    const left = PASS.unlimited ? 'unlimited' : `${fmt(PASS.remaining)} left`;
+    return `<div class="or">or</div><button class="btn ghost" id="passBtn" type="button">💎 Skip ${plural(S.totalSteps - S.completedSteps, 'step')} with your pass <span style="color:var(--hint);font-weight:500">(${left})</span></button>`;
+  }
+  return `<div class="or">or</div><a class="btn ghost" href="/passes#choose">💎 Get a pass to skip the steps</a>`;
+}
+
+function render() {
+  const name = S.name || S.label || `Link ${CODE}`;
+  document.title = `${name} — Unlock link`;
+  const full = S.fullSteps;
+  const reduced = full && full !== S.totalSteps;
+  const pct = S.done ? 100 : Math.min(100, Math.round((S.completedSteps / Math.max(1, S.totalSteps)) * 100));
+
+  const tags = [
+    S.featured ? '<span class="tag feat">⭐ Featured</span>' : '',
+    S.done ? '<span class="tag ok">Unlocked</span>' : '',
+    ...(S.tags || []).map((t) => `<span class="tag">#${esc(t)}</span>`),
+  ].filter(Boolean).join('');
+
+  let cta;
+  if (S.done) {
+    cta = `<button class="btn good" id="getBtn" type="button">🔗 Get link</button>`;
+  } else {
+    const next = S.completedSteps + 1;
+    cta = `<a class="btn primary" id="goBtn" href="/api/gate/${encodeURIComponent(CODE)}/step/${next}/go">Continue · Step ${next} of ${S.totalSteps} →</a>${passButton()}`;
+  }
+
+  $('view').innerHTML = `
+    <article class="card">
+      ${cover()}
+      <div class="body">
+        <h1>${esc(name)}</h1>
+        ${tags ? `<div class="tagrow">${tags}</div>` : ''}
+        <div class="stats"><span>🔓 ${fmt(S.clicks || 0)} unlocked</span><span>👍 ${fmt(S.likes || 0)}</span></div>
+
+        <div class="progress">
+          <div class="top">
+            <span>${S.done ? 'All steps complete' : 'Your progress'}</span>
+            <span>${reduced ? `<s>${full}</s> ` : ''}<b>${S.done ? S.totalSteps : S.completedSteps}/${S.totalSteps}</b> ${S.totalSteps === 1 ? 'step' : 'steps'}</span>
+          </div>
+          <div class="bar ${S.done ? 'done' : ''}"><i style="width:${pct}%"></i></div>
+        </div>
+
+        ${stepsList()}
+
+        <div class="actions">${cta}</div>
+
+        <div class="result ${TARGET ? 'on' : ''}" id="result">
+          <h2>🔓 Unlocked!</h2>
+          <p class="info" id="resultInfo">${esc(REVEAL_INFO)}</p>
+          <a class="urlbox" id="resultUrl" href="${TARGET ? esc(TARGET) : '#'}" target="_blank" rel="noopener noreferrer">${TARGET ? esc(TARGET) : ''}</a>
+          <div class="row">
+            <button class="btn ghost" id="copyBtn" type="button">Copy link</button>
+            <a class="btn primary" id="openBtn" href="${TARGET ? esc(TARGET) : '#'}" target="_blank" rel="noopener noreferrer">Open link</a>
+          </div>
+        </div>
+
+        <p class="note">Please complete every step on Linkvertise. Skipping ads with bypass tools won’t count, and the revenue goes back into giveaways and site improvements.</p>
       </div>
-    `;
-    document.getElementById('copyBtn').onclick = () => {
-      navigator.clipboard.writeText(data.targetUrl);
-      const b = document.getElementById('copyBtn');
-      b.textContent = 'Copiado!';
-      setTimeout(() => b.textContent = 'Copiar', 1500);
-    };
-  }).catch(() => renderError('Não foi possível obter o link. Tenta recarregar a página.'));
+    </article>`;
+
+  const g = $('getBtn'); if (g) g.onclick = reveal;
+  const p = $('passBtn'); if (p) p.onclick = skipWithPass;
+  const c = $('copyBtn'); if (c) c.onclick = () => {
+    (navigator.clipboard ? navigator.clipboard.writeText(TARGET) : Promise.reject())
+      .then(() => toast('Link copied'), () => toast('Select the link and copy it'));
+  };
+  renderBanners();
 }
 
-fetch(`/api/gate/${code}/status`)
-  .then(r => r.json())
-  .then(data => {
-    if (data.error) return renderError(data.error);
-    if (data.done) return renderReveal();
-    renderSteps(data);
-  })
-  .catch(() => renderError('Não foi possível carregar este link.'));
+function renderBanners() {
+  const ev = $('event'), fb = $('featBanner');
+  if (S.event) {
+    ev.className = 'banner event on';
+    ev.innerHTML = `<span aria-hidden="true">🎉</span><span><b>${esc(S.event.name)}</b> — fewer steps right now.</span><span class="when" id="eventWhen"></span>`;
+    tickEvent();
+  } else { ev.className = 'banner event'; ev.innerHTML = ''; }
+  if (S.featured) {
+    fb.className = 'banner feat on';
+    fb.innerHTML = '<span aria-hidden="true">⭐</span><span><b>Featured link</b> — this one needs fewer steps than usual.</span>';
+  } else { fb.className = 'banner feat'; fb.innerHTML = ''; }
+}
+function tickEvent() {
+  if (!S || !S.event) return;
+  const left = new Date(S.event.endsAt).getTime() - Date.now();
+  const el = $('eventWhen'); if (!el) return;
+  if (left <= 0) { el.textContent = 'Ending…'; return; }
+  const h = Math.floor(left / 3600000), m = Math.floor((left % 3600000) / 60000);
+  el.textContent = `Ends in ${h}h ${String(m).padStart(2, '0')}m`;
+}
+setInterval(tickEvent, 30000);
+
+async function reveal() {
+  if (busy) return; busy = true;
+  const b = $('getBtn'); if (b) b.disabled = true;
+  const r = await api(`/api/gate/${encodeURIComponent(CODE)}/reveal`);
+  busy = false; if (b) b.disabled = false;
+  if (r.status === 200 && r.data.targetUrl) {
+    TARGET = r.data.targetUrl; REVEAL_INFO = '';
+    render();
+    $('result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  if (r.status === 401) { location.href = r.data.loginUrl || `/api/gateauth/discord?from=${encodeURIComponent(CODE)}`; return; }
+  toast(r.data.error === 'Ainda faltam passos' ? 'You still have steps left.' : (r.data.error || 'Something went wrong. Try again.'));
+  await load();
+}
+
+async function skipWithPass() {
+  if (busy) return; busy = true;
+  const b = $('passBtn'); if (b) b.disabled = true;
+  const r = await api(`/api/passes/unlock/${encodeURIComponent(CODE)}`, { method: 'POST' });
+  busy = false; if (b) b.disabled = false;
+  if (r.status === 200) {
+    const d = r.data;
+    TARGET = d.targetUrl;
+    REVEAL_INFO = d.spent ? `Used 1 ad-free link — ${d.unlimited ? 'unlimited' : `${fmt(d.remaining)} left`}.` : 'This link was already unlocked, no link was used.';
+    await Promise.all([load(false), loadPass()]);
+    render();
+    $('result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  if (r.status === 401) { location.href = `/api/gateauth/discord?from=${encodeURIComponent(CODE)}`; return; }
+  if (r.status === 403 && r.data.error === 'no_slots') { toast('You have no ad-free links left.'); await loadPass(); render(); return; }
+  toast(r.data.error || 'Something went wrong. Try again.');
+}
+
+function showMessage(title, text, withRetry) {
+  $('view').innerHTML = `<div class="msg"><h1>${esc(title)}</h1><p>${esc(text)}</p>${withRetry ? '<button class="btn ghost" id="retry" type="button">Try again</button>' : '<a class="btn ghost" href="/passes">See all links</a>'}</div>`;
+  const r = $('retry'); if (r) r.onclick = () => { $('view').innerHTML = '<div class="skeleton"></div>'; init(); };
+}
+
+async function load(draw = true) {
+  const r = await api(`/api/gate/${encodeURIComponent(CODE)}/status`);
+  if (r.status === 401) { location.href = r.data.loginUrl || `/api/gateauth/discord?from=${encodeURIComponent(CODE)}`; return false; }
+  if (r.status === 404) { showMessage('Link not found', 'This link doesn’t exist or was removed.', false); return false; }
+  if (r.status !== 200) { showMessage('Something went wrong', r.data.error || 'Could not load this link.', true); return false; }
+  S = r.data;
+  if (draw) render();
+  return true;
+}
+async function loadPass() {
+  const r = await api('/api/passes/me');
+  PASS = r.status === 200 ? r.data : null;
+}
+async function init() {
+  const [ok] = await Promise.all([load(false), loadPass()]);
+  if (ok) render();
+}
+init();
 </script>
 </body>
 </html>

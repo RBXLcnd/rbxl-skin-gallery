@@ -71,6 +71,10 @@
   .hint-box { font-size: 12px; color: var(--muted); background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; line-height: 1.5; }
   .logout { color: var(--muted); font-size: 13px; cursor: pointer; text-decoration: underline; background: none; border: none; padding: 0; }
   .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }
+  .tagpick { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tagpick .tp { background: var(--surface3); border: 1px solid var(--border2); color: var(--muted); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; font-family: 'DM Sans', sans-serif; }
+  .tagpick .tp:hover { color: var(--text); }
+  .tagpick .tp.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 </style>
 </head>
 <body>
@@ -115,6 +119,16 @@
     <div id="abRecent" style="margin-top:16px"></div>
   </div>
 
+  <div class="card" id="tagsCard">
+    <div class="item-label">🏷️ Tags</div>
+    <div class="item-meta" style="margin-bottom:12px">Cria tags e põe-nas nos links. As pessoas filtram e pesquisam por elas na página dos links.</div>
+    <div class="row" style="margin-bottom:14px">
+      <input class="input" id="newTag" maxlength="30" placeholder="ex: skins, armas, roupas" onkeydown="if(event.key==='Enter')createTag()">
+      <button class="btn btn-primary" style="flex:0 0 auto" onclick="createTag()">Criar tag</button>
+    </div>
+    <div id="tagList"></div>
+  </div>
+
   <div class="card">
     <div class="field">
       <label>Link valioso (o que fica escondido)</label>
@@ -131,6 +145,10 @@
     <div class="field">
       <label>Nota interna (opcional, só o admin vê)</label>
       <input class="input" id="label" placeholder="ex: Skin X — link do grupo">
+    </div>
+    <div class="field">
+      <label>Tags (opcional)</label>
+      <div class="tagpick" id="createTags"></div>
     </div>
     <div class="field">
       <label>Número de passos de Linkvertise</label>
@@ -203,7 +221,7 @@ async function checkAuth() {
   } else {
     $('loginCard').style.display = 'none';
     $('app').style.display = 'block';
-    loadList();
+    loadTags().then(loadList);
     loadLvStats();
     loadUnlockPeople('');
     loadAntiBypass();
@@ -269,7 +287,7 @@ async function createLink() {
 
   const data = await api('/api/admin/gated-links', {
     method: 'POST',
-    body: JSON.stringify({ targetUrl, label, name, stepCount, imageData })
+    body: JSON.stringify({ targetUrl, label, name, stepCount, imageData, tags: getCreateTags() })
   });
   if (data.error) return showErr('createErr', data.error);
 
@@ -277,6 +295,7 @@ async function createLink() {
   $('label').value = '';
   $('name').value = '';
   $('photo').value = '';
+  CREATE_TAGS.clear(); renderCreateTags();
   showToast('✅ Link criado');
   loadList();
 }
@@ -508,6 +527,87 @@ $('unlockSearch').addEventListener('keydown', e => {
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+
+// ── Tags ──────────────────────────────────────────────
+let ALL_TAGS = [];
+const CREATE_TAGS = new Set();
+const ITEM_TAGS = {};
+const getCreateTags = () => [...CREATE_TAGS];
+
+function pickHtml(selected, onclickFn) {
+  if (!ALL_TAGS.length) return '<span style="color:var(--hint);font-size:12px">Cria tags no cartão "Tags".</span>';
+  return ALL_TAGS.map(t =>
+    `<button type="button" class="tp ${selected.has(t.id) ? 'on' : ''}" onclick="${onclickFn(t.id)}">#${escapeHtml(t.name)}</button>`
+  ).join('');
+}
+
+async function loadTags() {
+  const d = await api('/api/admin/gate-tags');
+  ALL_TAGS = Array.isArray(d) ? d : [];
+  CREATE_TAGS.forEach(id => { if (!ALL_TAGS.some(t => t.id === id)) CREATE_TAGS.delete(id); });
+  renderTagList();
+  renderCreateTags();
+}
+
+function renderTagList() {
+  $('tagList').innerHTML = ALL_TAGS.length
+    ? ALL_TAGS.map(t => `
+        <div class="item" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;margin-bottom:8px">
+          <span>#${escapeHtml(t.name)} <span style="color:var(--hint);font-size:12px">· ${t.links} link${t.links === 1 ? '' : 's'}</span></span>
+          <button class="btn btn-danger btn-sm" onclick="deleteTag('${t.id}')">Eliminar</button>
+        </div>`).join('')
+    : '<div class="empty" style="padding:14px 0">Ainda não criaste nenhuma tag.</div>';
+}
+
+function renderCreateTags() {
+  $('createTags').innerHTML = pickHtml(CREATE_TAGS, id => `toggleCreateTag('${id}')`);
+}
+function toggleCreateTag(id) {
+  CREATE_TAGS.has(id) ? CREATE_TAGS.delete(id) : CREATE_TAGS.add(id);
+  renderCreateTags();
+}
+
+async function createTag() {
+  const name = $('newTag').value.trim();
+  if (!name) return;
+  const d = await api('/api/admin/gate-tags', { method: 'POST', body: JSON.stringify({ name }) });
+  if (d.error) return showToast('❌ ' + d.error);
+  $('newTag').value = '';
+  showToast('✅ Tag criada');
+  await loadTags();
+  loadList();
+}
+
+async function deleteTag(id) {
+  if (!confirm('Eliminar esta tag? Ela sai de todos os links.')) return;
+  const d = await api('/api/admin/gate-tags/' + id, { method: 'DELETE' });
+  if (d.error) return showToast('❌ ' + d.error);
+  showToast('🗑️ Tag eliminada');
+  await loadTags();
+  loadList();
+}
+
+// Liga/desliga uma tag num link já criado (grava logo)
+async function toggleItemTag(code, id) {
+  const set = ITEM_TAGS[code] || (ITEM_TAGS[code] = new Set());
+  set.has(id) ? set.delete(id) : set.add(id);
+  const box = document.getElementById('tp-' + code);
+  if (box) box.innerHTML = pickHtml(set, tid => `toggleItemTag('${code}','${tid}')`);
+  const d = await api('/api/admin/gated-links/' + code, { method: 'PATCH', body: JSON.stringify({ tags: [...set] }) });
+  if (d.error) { showToast('❌ ' + d.error); loadList(); }
+  else loadTags(); // atualiza as contagens "N links"
+}
+
+// Mostra as tags em cada link da lista (embrulha o renderItem que já existe)
+const _renderItemBase = renderItem;
+renderItem = function (item) {
+  ITEM_TAGS[item.code] = new Set(item.tags || []);
+  const picker = `<div style="margin-top:10px">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Tags:</div>
+      <div class="tagpick" id="tp-${item.code}">${pickHtml(ITEM_TAGS[item.code], tid => `toggleItemTag('${item.code}','${tid}')`)}</div>
+    </div>`;
+  return _renderItemBase(item).replace('<div class="step-confirm-list">', picker + '<div class="step-confirm-list">');
+};
 
 checkAuth();
 </script>

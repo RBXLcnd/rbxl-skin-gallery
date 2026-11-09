@@ -58,6 +58,9 @@
 
   .thumb { flex-shrink: 0; width: 64px; height: 64px; border-radius: 10px; display: grid; place-items: center; font-size: 26px; background-size: cover; background-position: center; border: 1px solid var(--border); }
 
+  .thumb.img { background-size: contain; background-repeat: no-repeat; background-color: var(--surface2); }
+  .row.feat .thumb { width: 96px; height: 96px; }
+
   /* Etiquetas */
   .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
   .tag.pin { color: var(--pin); background: rgba(250,166,26,0.14); }
@@ -87,6 +90,15 @@
   .chip { background: transparent; border: 1px solid var(--border2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
   .chip:hover { color: var(--text); }
   .chip[aria-pressed="true"] { background: var(--blurple); border-color: var(--blurple); color: #fff; }
+
+  /* Tags */
+  .tagbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tagbar[hidden] { display: none; }
+  .tagline { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .hero .tagline { margin-top: 10px; }
+  .tag.t { color: var(--muted); background: var(--surface3); border: 1px solid var(--border); cursor: pointer; font-family: inherit; }
+  .tag.t:hover { color: var(--text); border-color: var(--border2); }
+  .tag.t[aria-pressed="true"] { color: #fff; background: var(--blurple); border-color: var(--blurple); }
 
   /* Lista de links */
   .list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
@@ -220,7 +232,7 @@
     <section class="hero" id="hero" aria-label="Pick of the day"></section>
 
     <div class="tools">
-      <input class="search" id="search" type="search" placeholder="Search links" aria-label="Search links" autocomplete="off">
+      <input class="search" id="search" type="search" placeholder="Search links or tags" aria-label="Search links or tags" autocomplete="off">
       <div class="sorts" id="sorts" role="group" aria-label="Sort links">
         <button class="chip" type="button" data-sort="unlocked" aria-pressed="true">Most unlocked</button>
         <button class="chip" type="button" data-sort="liked" aria-pressed="false">Most liked</button>
@@ -229,12 +241,14 @@
       </div>
     </div>
 
+    <div class="tagbar" id="tagbar" role="group" aria-label="Filter by tag" hidden></div>
+
     <ul class="list" id="list"></ul>
     <button class="btn ghost more" id="more" type="button" hidden></button>
 
     <section id="progress" hidden style="margin-top:34px">
       <h2>Your links</h2>
-      <p class="sub">The progress of every link you started, saved automatically on your Discord account.</p>
+      <p class="sub">The links you have already unlocked, saved on your Discord account.</p>
       <ul class="list" id="progressList"></ul>
     </section>
   </main>
@@ -315,12 +329,14 @@ const plural = (n, w) => `${fmt(n)} ${w}${Number(n) === 1 ? '' : 's'}`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let LINKS = [];
+let TAGS = [];
+let TAG_BY_ID = new Map();
 let EVENT = null;
 let FEAT_PCT = 50;
 let LINKS_STATE = 'loading';           // loading | ok | error
 let PROGRESS = [];
 let ME = { loggedIn: false, tiers: [], firstBonus: { minSlots: 3, extra: 1 } };
-const state = { sort: 'unlocked', query: '', expanded: false };
+const state = { sort: 'unlocked', query: '', expanded: false, tag: '' };
 const rbx = { step: 'idle', name: '', code: '', busy: false };
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -350,7 +366,7 @@ const isPassUnlocked = (l) => !!(ME.loggedIn && (ME.unlockedCodes || []).include
 function thumb(l) {
   if (l.hasImage) {
     const url = `/api/gate/${encodeURIComponent(l.code)}/image?v=${encodeURIComponent(l.imageVersion || 0)}`;
-    return `<div class="thumb" style="background-image:url('${esc(url)}')" aria-hidden="true"></div>`;
+    return `<div class="thumb img" style="background-image:url('${esc(url)}')" aria-hidden="true"></div>`;
   }
   const hue = [...String(l.code)].reduce((a, c) => a + c.charCodeAt(0), 0) * 37 % 360;
   const bg = `linear-gradient(135deg, hsl(${hue} 70% 42%), hsl(${(hue + 40) % 360} 75% 30%))`;
@@ -369,6 +385,23 @@ function tagsFor(l) {
   if (l.pinned) t.push('<span class="tag pin">📌 Pick of the day</span>');
   if (l.featured) t.push(`<span class="tag feat">⭐ Featured${FEAT_PCT ? ` · −${FEAT_PCT}% steps` : ''}</span>`);
   return t.join(' ');
+}
+
+const tagNames = (l) => (l.tags || []).map((id) => TAG_BY_ID.get(id)).filter(Boolean);
+function tagPills(l) {
+  const ids = (l.tags || []).filter((id) => TAG_BY_ID.has(id));
+  if (!ids.length) return '';
+  return `<div class="tagline">${ids.map((id) => `<button class="tag t" type="button" data-tag="${esc(id)}" aria-pressed="${state.tag === id}">#${esc(TAG_BY_ID.get(id))}</button>`).join('')}</div>`;
+}
+function renderTagbar() {
+  const bar = $('tagbar');
+  const used = new Set(LINKS.flatMap((l) => l.tags || []));
+  const list = TAGS.filter((t) => used.has(t.id));
+  if (state.tag && !used.has(state.tag)) state.tag = '';
+  bar.hidden = !list.length;
+  if (!list.length) { bar.innerHTML = ''; return; }
+  bar.innerHTML = `<button class="chip" type="button" data-tag="" aria-pressed="${!state.tag}">All</button>` +
+    list.map((t) => `<button class="chip" type="button" data-tag="${esc(t.id)}" aria-pressed="${state.tag === t.id}">#${esc(t.name)}</button>`).join('');
 }
 
 function skipBtn(l, compact) {
@@ -399,8 +432,9 @@ function renderLinks() {
   }
 
   const all = sorted();
-  const q = state.query.trim().toLowerCase();
-  const matches = q ? all.filter((l) => nameOf(l).toLowerCase().includes(q)) : all;
+  const q = state.query.trim().toLowerCase().replace(/^#/, '');
+  const byTag = state.tag ? all.filter((l) => (l.tags || []).includes(state.tag)) : all;
+  const matches = q ? byTag.filter((l) => nameOf(l).toLowerCase().includes(q) || tagNames(l).some((n) => n.toLowerCase().includes(q))) : byTag;
 
   const pin = matches.find((l) => l.pinned) || null;
   const feat = matches.find((l) => l.featured && l !== pin) || null;
@@ -416,6 +450,7 @@ function renderLinks() {
         <h2>${esc(nameOf(pin))}</h2>
         <div class="steps">${stepsHtml(pin)}</div>
         ${statsHtml(pin)}
+        ${tagPills(pin)}
         <div class="actions">
           <a class="btn primary" href="/l/${esc(pin.code)}">Start unlocking</a>
           ${skipBtn(pin, false)}
@@ -423,12 +458,12 @@ function renderLinks() {
       </div>`;
   }
 
-  const limit = state.expanded || q ? rows.length : Math.max(0, PAGE_SIZE - (pin ? 1 : 0));
+  const limit = state.expanded || q || state.tag ? rows.length : Math.max(0, PAGE_SIZE - (pin ? 1 : 0));
   const shown = rows.slice(0, limit);
   if (!all.length) {
     list.innerHTML = '<li class="note">No links yet. New links appear here as soon as they are added.</li>';
   } else if (!matches.length) {
-    list.innerHTML = `<li class="note">No link matches “${esc(state.query)}”. Clear the search to see all links.</li>`;
+    list.innerHTML = '<li class="note">No link matches your search or tag. Clear the filters to see all links.</li>';
   } else {
     list.innerHTML = shown.map((l) => `
       <li class="row ${l.featured ? 'feat' : ''}">
@@ -437,6 +472,7 @@ function renderLinks() {
           <h3>${esc(nameOf(l))} ${tagsFor(l)}</h3>
           <div class="steps">${stepsHtml(l)}</div>
           ${statsHtml(l)}
+          ${tagPills(l)}
         </div>
         <div class="actions">
           <a class="btn primary" href="/l/${esc(l.code)}">Unlock</a>
@@ -446,7 +482,7 @@ function renderLinks() {
   }
 
   const hidden = rows.length - shown.length;
-  more.hidden = hidden <= 0 || q.length > 0;
+  more.hidden = hidden <= 0 || q.length > 0 || !!state.tag;
   more.textContent = `Show ${plural(hidden, 'more link')}`;
 }
 
@@ -472,10 +508,12 @@ async function loadLinks() {
   const r = await api('/api/passes/links');
   if (r.status !== 200) { if (LINKS_STATE !== 'ok') LINKS_STATE = 'error'; renderLinks(); return; }
   LINKS = r.data.links || [];
+  TAGS = r.data.tags || [];
+  TAG_BY_ID = new Map(TAGS.map((t) => [t.id, t.name]));
   EVENT = r.data.event || null;
   FEAT_PCT = r.data.featuredPercent || 50;
   LINKS_STATE = 'ok';
-  renderEvent(); renderLinks();
+  renderEvent(); renderTagbar(); renderLinks(); renderProgress();
 }
 
 /* 💎 Skip steps */
@@ -696,24 +734,31 @@ function renderProgress() {
   const sec = $('progress');
   sec.hidden = !ME.loggedIn;
   if (!ME.loggedIn) return;
-  if (!PROGRESS.length) {
-    $('progressList').innerHTML = '<li class="note">You haven’t started any links yet.<br>Progress will appear here as soon as you start one.</li>';
+
+  // Só links já desbloqueados: completados no site (revealed) ou com o passe
+  const byCode = new Map(LINKS.map((l) => [l.code, l]));
+  const items = new Map();
+  PROGRESS.filter((p) => p.revealed || p.done).forEach((p) => items.set(p.code, { code: p.code, name: p.name || p.label, at: p.updatedAt }));
+  (ME.unlockedCodes || []).forEach((code) => { if (!items.has(code)) items.set(code, { code, name: '', at: null }); });
+
+  const list = [...items.values()]
+    .filter((i) => LINKS_STATE !== 'ok' || byCode.has(i.code)) // links apagados não aparecem
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+
+  if (!list.length) {
+    $('progressList').innerHTML = '<li class="note">You haven’t unlocked any link yet.<br>Links you unlock will appear here.</li>';
     return;
   }
-  $('progressList').innerHTML = PROGRESS.map((p) => {
-    const total = Math.max(1, p.totalSteps);
-    const pct = Math.min(100, Math.round((p.completedSteps / total) * 100));
-    const ready = p.done || p.revealed;
-    const chip = p.revealed ? '<span class="tag best">Unlocked</span>'
-      : p.done ? '<span class="tag best">Complete</span>'
-      : `<span class="tag pin">${fmt(p.completedSteps)}/${fmt(total)} steps</span>`;
+  $('progressList').innerHTML = list.map((i) => {
+    const l = byCode.get(i.code) || { code: i.code };
+    const title = i.name || nameOf(l);
     return `<li class="row">
+      ${thumb(l)}
       <div class="info">
-        <h3>${esc(p.name || p.label || `Link ${p.code}`)} ${chip}</h3>
-        <div class="pbar ${ready ? 'done' : ''}"><i style="width:${ready ? 100 : pct}%"></i></div>
-        <div class="stats"><span>Updated ${esc(new Date(p.updatedAt).toLocaleString('en-US'))}</span></div>
+        <h3>${esc(title)} <span class="tag best">Unlocked</span></h3>
+        ${i.at ? `<div class="stats"><span>Updated ${esc(new Date(i.at).toLocaleString('en-US'))}</span></div>` : ''}
       </div>
-      <div class="actions"><a class="btn ${ready ? 'primary' : 'ghost'}" href="/l/${esc(p.code)}">${ready ? 'View link' : 'Continue'}</a></div>
+      <div class="actions"><a class="btn primary" href="/l/${esc(i.code)}">View link</a></div>
     </li>`;
   }).join('');
 }
@@ -740,6 +785,13 @@ $('sorts').addEventListener('click', (e) => {
 });
 $('more').addEventListener('click', () => { state.expanded = true; renderLinks(); });
 document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tag]');
+  if (t) {
+    const id = t.dataset.tag;
+    state.tag = !id || state.tag === id ? '' : id;
+    renderTagbar(); renderLinks();
+    return;
+  }
   const b = e.target.closest('[data-skip]');
   if (b) skipLink(b.dataset.skip);
 });
