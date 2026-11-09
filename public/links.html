@@ -193,11 +193,11 @@
 const $ = id => document.getElementById(id);
 let origin = location.origin;
 
-function showToast(msg) {
+function showToast(msg, ms) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 1800);
+  setTimeout(() => t.classList.remove('show'), ms || 1800);
 }
 
 async function api(path, opts = {}) {
@@ -363,6 +363,7 @@ function renderItem(item) {
         <button onclick="copyText('${publicUrl}')">Copiar</button>
       </div>
       <div class="item-actions">
+        <button class="btn btn-ghost btn-sm" onclick="changeSteps('${item.code}', ${item.steps.length})">Mudar passos (${item.steps.length})</button>
         <button class="btn btn-ghost btn-sm" onclick="renameLink('${item.code}', ${JSON.stringify(item.name || '').replace(/"/g, '&quot;')})">Mudar nome</button>
         <button class="btn btn-ghost btn-sm" onclick="changePhoto('${item.code}')">${item.hasImage ? 'Mudar foto' : 'Adicionar foto'}</button>
         ${item.hasImage ? `<button class="btn btn-ghost btn-sm" onclick="removePhoto('${item.code}')">Tirar foto</button>` : ''}
@@ -382,6 +383,20 @@ function toggleSteps(btn) {
 function copyText(t) {
   navigator.clipboard.writeText(t);
   showToast('📋 Copiado');
+}
+
+// Muda o número de passos. Quem já abriu o link continua com ele aberto; quem estava a meio faz os novos.
+async function changeSteps(code, current) {
+  const v = prompt('Quantos passos deve ter este link? (1 a 20)\n\nQuem já abriu o link continua com ele aberto.\nQuem estava a meio passa a precisar dos passos novos.', current);
+  if (v === null) return;
+  const n = parseInt(v, 10);
+  if (!n || n < 1 || n > 20) return showToast('❌ Escolhe um número entre 1 e 20');
+  if (n === current) return;
+  const data = await api('/api/admin/gated-links/' + code, { method: 'PATCH', body: JSON.stringify({ stepCount: n }) });
+  if (data.error) return showToast('❌ ' + data.error);
+  const c = data.stepsChange;
+  showToast('✅ ' + current + ' → ' + n + ' passos' + (c && c.protectedCount ? ' · ' + c.protectedCount + ' pessoa' + (c.protectedCount === 1 ? '' : 's') + ' já tinha' + (c.protectedCount === 1 ? '' : 'm') + ' aberto e continua' + (c.protectedCount === 1 ? '' : 'm') + ' com o link aberto' : ''), 5000);
+  loadList();
 }
 
 async function patchLink(code, body) {
