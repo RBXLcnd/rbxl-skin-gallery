@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Links & Passes — RBXL Skin Gallery</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@500;700;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c0c14; --surface: #13131f; --surface2: #1c1c2e; --surface3: #242438;
+    --border: rgba(255,255,255,0.07); --border2: rgba(255,255,255,0.13);
+    --text: #eeeeff; --muted: rgba(238,238,255,0.55); --hint: rgba(238,238,255,0.32);
+    --blurple: #5865F2; --pin: #FAA61A; --gold: #FAA61A; --feat: #EB459E; --like: #57F287; --event: #FEE75C; --danger: #ED4245;
+    --radius: 12px;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { background: var(--bg); scroll-behavior: smooth; }
+  body { color: var(--text); font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.5; min-height: 100vh; padding: 28px 16px 80px; }
+  a { color: inherit; text-decoration: none; }
+  :focus-visible { outline: 2px solid var(--blurple); outline-offset: 2px; border-radius: 6px; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-family: Syne, sans-serif; font-weight: 800; font-size: 34px; line-height: 1.1; letter-spacing: -0.01em; }
+  h2 { font-family: Syne, sans-serif; font-weight: 700; font-size: 21px; line-height: 1.2; margin-bottom: 4px; }
+  .lede { color: var(--muted); font-size: 14px; margin-top: 6px; max-width: 48ch; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 14px; max-width: 56ch; }
+
+  /* Cabeçalho */
+  .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+  .login { display: inline-flex; align-items: center; gap: 8px; background: var(--blurple); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 16px; border-radius: 10px; border: 0; cursor: pointer; font-family: inherit; }
+  .login:hover { filter: brightness(1.08); }
+  .who { display: none; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; }
+  .who i { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, #5865F2, #EB459E); display: block; }
+  .badge { font-size: 12px; font-weight: 700; color: var(--gold); background: rgba(250,166,26,0.14); padding: 2px 9px; border-radius: 999px; }
+
+  /* Navegação entre as duas secções */
+  .nav { display: flex; gap: 8px; margin-bottom: 24px; }
+  .nav a { border: 1px solid var(--border2); color: var(--muted); font-size: 14px; font-weight: 500; padding: 7px 16px; border-radius: 999px; }
+  .nav a:hover { color: var(--text); }
+
+  .block { margin-top: 56px; scroll-margin-top: 16px; }
+  .block > .head { margin-bottom: 14px; }
+  .block > .head h2 { font-size: 26px; }
+  .block section { margin-top: 34px; }
+
+  /* Evento */
+  .event { display: none; align-items: center; gap: 12px; background: rgba(254,231,92,0.08); border: 1px solid rgba(254,231,92,0.28); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 18px; font-size: 14px; }
+  .event.on { display: flex; }
+  .event b { color: var(--event); font-weight: 700; }
+  .event .when { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 13px; }
+
+  /* Link do dia */
+  .hero { display: none; grid-template-columns: 200px 1fr; gap: 22px; background: var(--surface); border: 1px solid var(--border2); border-left: 5px solid var(--pin); border-radius: var(--radius); padding: 18px; margin-bottom: 22px; }
+  .hero.on { display: grid; }
+  .hero .thumb { width: 200px; height: 200px; border-radius: 10px; font-size: 64px; }
+  .hero h2 { font-family: Syne, sans-serif; font-weight: 800; font-size: 28px; line-height: 1.15; margin: 8px 0 10px; }
+  .hero .steps { font-size: 16px; }
+  .hero .actions { margin-top: 18px; }
+
+  .thumb { flex-shrink: 0; width: 64px; height: 64px; border-radius: 10px; display: grid; place-items: center; font-size: 26px; background-size: cover; background-position: center; border: 1px solid var(--border); }
+
+  /* Etiquetas */
+  .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+  .tag.pin { color: var(--pin); background: rgba(250,166,26,0.14); }
+  .tag.feat { color: var(--feat); background: rgba(235,69,158,0.14); }
+  .tag.best { color: var(--like); background: rgba(87,242,135,0.13); }
+  .tag.bonus { color: var(--gold); background: rgba(250,166,26,0.14); }
+  .tag.crown { color: #fff; background: rgba(235,69,158,0.3); }
+
+  .steps s { color: var(--hint); }
+  .steps b { color: var(--like); font-weight: 700; }
+  .stats { display: flex; gap: 16px; color: var(--muted); font-size: 13px; margin-top: 4px; flex-wrap: wrap; }
+
+  /* Botões */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 14px; padding: 10px 16px; border-radius: 9px; white-space: nowrap; transition: filter .15s, background .15s; }
+  .btn.primary { background: var(--blurple); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.ghost { background: var(--surface3); color: var(--text); border: 1px solid var(--border2); }
+  .btn.ghost:hover { background: #2d2d46; }
+  .btn[disabled] { opacity: .45; cursor: not-allowed; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* Pesquisa e ordenação */
+  .tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .search { flex: 1; min-width: 180px; background: var(--surface2); border: 1px solid var(--border2); color: var(--text); border-radius: 9px; padding: 10px 12px; font: inherit; font-size: 14px; outline: none; }
+  .search:focus { border-color: var(--blurple); }
+  .sorts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { background: transparent; border: 1px solid var(--border2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
+  .chip:hover { color: var(--text); }
+  .chip[aria-pressed="true"] { background: var(--blurple); border-color: var(--blurple); color: #fff; }
+
+  /* Lista de links */
+  .list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--blurple); border-radius: 10px; padding: 12px 14px; }
+  .row.feat { border-left-color: var(--feat); }
+  .row .info { flex: 1; min-width: 0; }
+  .row h3 { font-family: Syne, sans-serif; font-weight: 700; font-size: 17px; line-height: 1.25; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .row .steps { font-size: 14px; color: var(--muted); }
+  .row .actions { flex-shrink: 0; }
+  .more { display: block; margin: 16px auto 0; }
+  .note { text-align: center; color: var(--muted); font-size: 14px; padding: 36px 12px; border: 1px dashed var(--border2); border-radius: var(--radius); }
+
+  /* O teu passe */
+  .me { background: var(--surface); border: 1px solid var(--border2); border-left: 5px solid var(--blurple); border-radius: var(--radius); padding: 20px; margin-top: 4px; }
+  .me.has { border-left-color: var(--gold); }
+  .me h2 { font-size: 24px; }
+  .me .line { color: var(--muted); font-size: 14px; margin-top: 2px; }
+  .me .line b { color: var(--text); }
+  .slots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .slot { font-size: 13px; padding: 6px 11px; border-radius: 8px; }
+  .slot.used { background: var(--surface3); color: var(--muted); }
+  .slot.free { border: 1px dashed rgba(87,242,135,0.5); color: var(--like); font-weight: 500; }
+  .meta { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 16px; font-size: 13px; color: var(--muted); }
+  .meta span b { color: var(--text); font-weight: 500; }
+  .me .cta { margin-top: 16px; }
+
+  /* Escalões */
+  .tiers { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .tier { display: grid; grid-template-columns: 118px 1fr auto; align-items: center; gap: 18px; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--border2); border-radius: 10px; padding: 14px 16px; }
+  .tier.best { border-left-color: var(--like); background: linear-gradient(90deg, rgba(87,242,135,0.06), var(--surface) 55%); }
+  .tier.unl { border-left-color: var(--gold); }
+  .price { font-family: Syne, sans-serif; font-weight: 800; font-size: 24px; line-height: 1; }
+  .price small { display: block; font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 12px; color: var(--muted); margin-top: 5px; }
+  .gain { min-width: 0; }
+  .gain .what { font-size: 15px; font-weight: 700; }
+  .gain .each { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 6px; }
+  .bar { height: 8px; border-radius: 99px; background: var(--surface3); margin: 8px 0 7px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: var(--blurple); }
+  .tier.best .bar i { background: var(--like); }
+  .tier.unl .bar i { background: linear-gradient(90deg, var(--gold), #EB459E); }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .combo { color: var(--muted); font-size: 13px; margin-top: 12px; }
+  .callout { margin-top: 12px; display: flex; gap: 10px; align-items: flex-start; background: rgba(250,166,26,0.08); border: 1px solid rgba(250,166,26,0.28); border-radius: 10px; padding: 12px 14px; font-size: 14px; }
+  .callout b { color: var(--gold); }
+
+  /* Passos */
+  .howsteps { list-style: none; counter-reset: s; display: grid; gap: 12px; }
+  .howsteps li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .howsteps li::before { content: counter(s); font-family: Syne, sans-serif; font-weight: 800; font-size: 18px; width: 34px; height: 34px; border-radius: 50%; background: var(--blurple); display: grid; place-items: center; }
+  .howsteps strong { display: block; font-size: 15px; }
+  .howsteps span { color: var(--muted); font-size: 14px; }
+
+  /* Ligar o Roblox */
+  .rbx { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+  .field { display: flex; gap: 10px; flex-wrap: wrap; }
+  .input { flex: 1; min-width: 200px; background: var(--surface2); border: 1px solid var(--border2); color: var(--text); border-radius: 9px; padding: 11px 12px; font: inherit; font-size: 14px; outline: none; }
+  .input:focus { border-color: var(--blurple); }
+  .err { color: var(--danger); font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .code { display: flex; align-items: center; gap: 10px; background: var(--surface2); border: 1px solid var(--border2); border-radius: 10px; padding: 12px 14px; margin: 14px 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; color: var(--gold); word-break: break-all; }
+  .code .btn { margin-left: auto; padding: 7px 12px; font-size: 13px; font-family: 'DM Sans', sans-serif; }
+  .ok { display: flex; gap: 10px; align-items: center; font-size: 15px; }
+  .ok b { color: var(--like); }
+  .perks { list-style: none; display: grid; gap: 8px; color: var(--muted); font-size: 14px; }
+  .perks b { color: var(--text); font-weight: 500; }
+
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--surface3); border: 1px solid var(--border2); padding: 11px 18px; border-radius: 9px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+  .toast.show { opacity: 1; }
+
+  .pbar { height: 6px; border-radius: 99px; background: var(--surface3); margin: 8px 0 2px; overflow: hidden; }
+  .pbar i { display: block; height: 100%; border-radius: 99px; background: var(--blurple); }
+  .pbar.done i { background: var(--like); }
+  .back { display: inline-block; color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+  .back:hover { color: var(--text); }
+  .privacy { color: var(--hint); font-size: 12px; margin-top: 12px; line-height: 1.5; }
+  .who img { width: 30px; height: 30px; border-radius: 50%; display: block; object-fit: cover; }
+  .who .chip { padding: 4px 10px; font-size: 12px; }
+  a.login { text-decoration: none; }
+
+  /* Diálogo com o link desbloqueado */
+  dialog { background: var(--surface); color: var(--text); border: 1px solid var(--border2); border-radius: var(--radius); padding: 22px; width: min(480px, calc(100vw - 32px)); margin: auto; }
+  dialog::backdrop { background: rgba(0,0,0,0.6); }
+  dialog h2 { font-size: 22px; }
+  dialog .info { color: var(--muted); font-size: 14px; margin: 4px 0 14px; }
+  dialog .urlbox { display: block; background: var(--surface2); border: 1px solid var(--border2); border-radius: 10px; padding: 12px 14px; color: var(--gold); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; word-break: break-all; }
+  dialog .actions { margin-top: 16px; }
+
+  @media (max-width: 620px) {
+    h1 { font-size: 28px; }
+    .hero { grid-template-columns: 1fr; }
+    .hero .thumb { width: 100%; height: 150px; }
+    .row { flex-wrap: wrap; }
+    .row .actions { width: 100%; }
+    .row .actions .btn { flex: 1; }
+    .event { flex-wrap: wrap; }
+    .event .when { margin-left: 0; }
+    .tier { grid-template-columns: 1fr auto; row-gap: 10px; }
+    .tier .gain { grid-column: 1 / -1; order: 3; }
+    .code { font-size: 15px; flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <a class="back" href="/">← Back to gallery</a>
+
+  <header class="top">
+    <div>
+      <h1>Links &amp; Passes</h1>
+      <p class="lede">Unlock a link by finishing its steps, or skip them with a pass. Log in with Discord so your progress is saved.</p>
+    </div>
+    <a class="login" id="login" href="/api/gateauth/discord?from=__passes__">Log in with Discord</a>
+    <div class="who" id="who"><img id="avatar" alt="" hidden><span id="uname2"></span><span class="badge" id="supporter" hidden>🏅 Supporter</span><button class="chip" id="logout" type="button">Log out</button></div>
+  </header>
+
+  <nav class="nav" aria-label="Sections">
+    <a href="#links">Links</a>
+    <a href="#passes">Passes</a>
+  </nav>
+
+  <!-- ═════════════ LINKS ═════════════ -->
+  <main id="links" style="scroll-margin-top:16px">
+
+    <div class="event" id="event" role="status">
+      <span aria-hidden="true">🎉</span>
+      <span><b id="eventName"></b> — all links need <b id="eventCut"></b> to unlock.</span>
+      <span class="when" id="eventWhen"></span>
+    </div>
+
+    <section class="hero" id="hero" aria-label="Pick of the day"></section>
+
+    <div class="tools">
+      <input class="search" id="search" type="search" placeholder="Search links" aria-label="Search links" autocomplete="off">
+      <div class="sorts" id="sorts" role="group" aria-label="Sort links">
+        <button class="chip" type="button" data-sort="unlocked" aria-pressed="true">Most unlocked</button>
+        <button class="chip" type="button" data-sort="liked" aria-pressed="false">Most liked</button>
+        <button class="chip" type="button" data-sort="new" aria-pressed="false">Newest</button>
+        <button class="chip" type="button" data-sort="steps" aria-pressed="false">Fewest steps</button>
+      </div>
+    </div>
+
+    <ul class="list" id="list"></ul>
+    <button class="btn ghost more" id="more" type="button" hidden></button>
+
+    <section id="progress" hidden style="margin-top:34px">
+      <h2>Your links</h2>
+      <p class="sub">The progress of every link you started, saved automatically on your Discord account.</p>
+      <ul class="list" id="progressList"></ul>
+    </section>
+  </main>
+
+  <!-- ═════════════ PASSES ═════════════ -->
+  <div class="block" id="passes">
+    <div class="head">
+      <h2>Skip the steps with a pass</h2>
+      <p class="sub" style="margin-bottom:0">Buy a gamepass once, link your Roblox account, and unlock links without ads. Your links never expire.</p>
+    </div>
+
+    <div class="me" id="me" aria-live="polite"></div>
+
+    <section id="choose">
+      <h2>Choose a pass</h2>
+      <p class="sub">Passes add up, so you can start small and upgrade later. Each link you unlock with a pass uses one slot.</p>
+      <ul class="tiers" id="tiers"></ul>
+      <p class="combo" id="combo"></p>
+      <div class="callout" id="bonus"></div>
+    </section>
+
+    <section id="how">
+      <h2>First time? It takes about two minutes</h2>
+      <p class="sub">You only do this once. After that, every pass you buy is detected automatically.</p>
+      <ol class="howsteps">
+        <li><div><strong>Buy a gamepass</strong><span>Pick one above. You can buy more than one, they add up (275 + 500 = 3 links).</span></div></li>
+        <li><div><strong>Link your Roblox account</strong><span>Enter your username below, then paste the code we give you in your Roblox profile <b>About</b> section.</span></div></li>
+        <li><div><strong>Verify</strong><span>We read your public inventory and credit your passes. Then press <b>💎 Skip steps</b> on any link.</span></div></li>
+      </ol>
+    </section>
+
+    <section id="roblox">
+      <h2>Link your Roblox account</h2>
+      <p class="sub">We only read your public profile and which gamepasses you own.</p>
+      <div class="rbx" id="rbx"></div>
+    </section>
+
+    <section>
+      <h2>Good to know</h2>
+      <ul class="perks">
+        <li><b>Instant delivery.</b> Passes are credited as soon as you verify.</li>
+        <li><b>Your links never expire.</b> Unused slots stay on your account.</li>
+        <li><b>🏅 Supporter role</b> in the Discord server, and a badge in the top unlockers.</li>
+        <li><b>Public inventory required.</b> Roblox only lets us see gamepasses when your inventory is public.</li>
+      </ul>
+    </section>
+  </div>
+
+
+</div>
+<dialog id="unlockDlg" aria-labelledby="dlgTitle">
+  <h2 id="dlgTitle">🔓 Unlocked!</h2>
+  <p class="info" id="dlgInfo"></p>
+  <a class="urlbox" id="dlgLink" href="#" target="_blank" rel="noopener noreferrer"></a>
+  <div class="actions">
+    <button class="btn ghost" id="dlgCopy" type="button">Copy link</button>
+    <button class="btn primary" id="dlgClose" type="button">Close</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+/* ───────────────────────────────────────────────────────────────
+   Dados reais do site:
+     GET  /api/passes/links            lista, evento, destaque
+     GET  /api/passes/me               login + passe (sem login só os escalões)
+     POST /api/passes/roblox/start     {username}
+     POST /api/passes/roblox/verify
+     POST /api/passes/sync             volta a ler os gamepasses
+     POST /api/passes/unlock/:code     💎 desbloquear com o passe
+   ─────────────────────────────────────────────────────────────── */
+const LOGIN_URL = '/api/gateauth/discord?from=__passes__';
+const PAGE_SIZE = 5;
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString('en-US');
+const plural = (n, w) => `${fmt(n)} ${w}${Number(n) === 1 ? '' : 's'}`;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let LINKS = [];
+let EVENT = null;
+let FEAT_PCT = 50;
+let LINKS_STATE = 'loading';           // loading | ok | error
+let PROGRESS = [];
+let ME = { loggedIn: false, tiers: [], firstBonus: { minSlots: 3, extra: 1 } };
+const state = { sort: 'unlocked', query: '', expanded: false };
+const rbx = { step: 'idle', name: '', code: '', busy: false };
+
+async function api(path, { method = 'GET', body } = {}) {
+  try {
+    const res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  } catch (e) {
+    return { status: 0, data: { error: 'Network error. Check your connection and try again.' } };
+  }
+}
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+/* ═════════ LINKS ═════════ */
+const nameOf = (l) => l.name || `Link ${l.code}`;
+const isPassUnlocked = (l) => !!(ME.loggedIn && (ME.unlockedCodes || []).includes(l.code));
+
+function thumb(l) {
+  if (l.hasImage) {
+    const url = `/api/gate/${encodeURIComponent(l.code)}/image?v=${encodeURIComponent(l.imageVersion || 0)}`;
+    return `<div class="thumb" style="background-image:url('${esc(url)}')" aria-hidden="true"></div>`;
+  }
+  const hue = [...String(l.code)].reduce((a, c) => a + c.charCodeAt(0), 0) * 37 % 360;
+  const bg = `linear-gradient(135deg, hsl(${hue} 70% 42%), hsl(${(hue + 40) % 360} 75% 30%))`;
+  return `<div class="thumb" style="background-image:${bg}" aria-hidden="true">🔗</div>`;
+}
+
+function stepsHtml(l) {
+  return l.fullSteps && l.fullSteps !== l.steps
+    ? `<s>${l.fullSteps}</s> <b>${l.steps}</b> ${l.steps === 1 ? 'step' : 'steps'}`
+    : plural(l.steps, 'step');
+}
+const statsHtml = (l) => `<div class="stats"><span>🔓 ${fmt(l.clicks || 0)} unlocked</span><span>👍 ${fmt(l.likes || 0)}</span></div>`;
+
+function tagsFor(l) {
+  const t = [];
+  if (l.pinned) t.push('<span class="tag pin">📌 Pick of the day</span>');
+  if (l.featured) t.push(`<span class="tag feat">⭐ Featured${FEAT_PCT ? ` · −${FEAT_PCT}% steps` : ''}</span>`);
+  return t.join(' ');
+}
+
+function skipBtn(l, compact) {
+  if (isPassUnlocked(l)) return `<button class="btn ghost" type="button" data-skip="${esc(l.code)}">🔗 Get link</button>`;
+  return `<button class="btn ghost" type="button" data-skip="${esc(l.code)}" aria-label="Skip ${plural(l.steps, 'step')} with a pass">💎 ${compact ? 'Skip' : `Skip ${plural(l.steps, 'step')}`}</button>`;
+}
+
+function sorted() {
+  const by = {
+    unlocked: (a, b) => (b.clicks || 0) - (a.clicks || 0),
+    liked:    (a, b) => (b.likes || 0) - (a.likes || 0) || (b.clicks || 0) - (a.clicks || 0),
+    new:      (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
+    steps:    (a, b) => a.steps - b.steps || (b.clicks || 0) - (a.clicks || 0),
+  }[state.sort];
+  return [...LINKS].sort(by);
+}
+
+function renderLinks() {
+  const list = $('list'), hero = $('hero'), more = $('more');
+  hero.className = 'hero'; hero.innerHTML = '';
+  more.hidden = true;
+
+  if (LINKS_STATE === 'loading') { list.innerHTML = '<li class="note">Loading links…</li>'; return; }
+  if (LINKS_STATE === 'error') {
+    list.innerHTML = '<li class="note">Could not load the links right now. <button class="btn ghost" id="retry" type="button" style="margin-left:8px">Try again</button></li>';
+    $('retry').onclick = loadLinks;
+    return;
+  }
+
+  const all = sorted();
+  const q = state.query.trim().toLowerCase();
+  const matches = q ? all.filter((l) => nameOf(l).toLowerCase().includes(q)) : all;
+
+  const pin = matches.find((l) => l.pinned) || null;
+  const feat = matches.find((l) => l.featured && l !== pin) || null;
+  const rest = matches.filter((l) => l !== pin && l !== feat);
+  const rows = [feat, ...rest].filter(Boolean);
+
+  if (pin) {
+    hero.className = 'hero on';
+    hero.innerHTML = `
+      ${thumb(pin)}
+      <div>
+        ${tagsFor(pin)}
+        <h2>${esc(nameOf(pin))}</h2>
+        <div class="steps">${stepsHtml(pin)}</div>
+        ${statsHtml(pin)}
+        <div class="actions">
+          <a class="btn primary" href="/l/${esc(pin.code)}">Start unlocking</a>
+          ${skipBtn(pin, false)}
+        </div>
+      </div>`;
+  }
+
+  const limit = state.expanded || q ? rows.length : Math.max(0, PAGE_SIZE - (pin ? 1 : 0));
+  const shown = rows.slice(0, limit);
+  if (!all.length) {
+    list.innerHTML = '<li class="note">No links yet. New links appear here as soon as they are added.</li>';
+  } else if (!matches.length) {
+    list.innerHTML = `<li class="note">No link matches “${esc(state.query)}”. Clear the search to see all links.</li>`;
+  } else {
+    list.innerHTML = shown.map((l) => `
+      <li class="row ${l.featured ? 'feat' : ''}">
+        ${thumb(l)}
+        <div class="info">
+          <h3>${esc(nameOf(l))} ${tagsFor(l)}</h3>
+          <div class="steps">${stepsHtml(l)}</div>
+          ${statsHtml(l)}
+        </div>
+        <div class="actions">
+          <a class="btn primary" href="/l/${esc(l.code)}">Unlock</a>
+          ${skipBtn(l, true)}
+        </div>
+      </li>`).join('');
+  }
+
+  const hidden = rows.length - shown.length;
+  more.hidden = hidden <= 0 || q.length > 0;
+  more.textContent = `Show ${plural(hidden, 'more link')}`;
+}
+
+function renderEvent() {
+  const ev = $('event');
+  if (!EVENT) { ev.classList.remove('on'); return; }
+  ev.classList.add('on');
+  $('eventName').textContent = EVENT.name;
+  const cut = Math.round((1 - EVENT.factor) * 100);
+  $('eventCut').textContent = cut === 50 ? 'only half the steps' : `${cut}% fewer steps`;
+  tickEvent();
+}
+function tickEvent() {
+  if (!EVENT) return;
+  const left = new Date(EVENT.endsAt).getTime() - Date.now();
+  if (left <= 0) { EVENT = null; loadLinks(); return; }
+  const h = Math.floor(left / 3600000), m = Math.floor((left % 3600000) / 60000);
+  $('eventWhen').textContent = `Ends in ${h}h ${String(m).padStart(2, '0')}m`;
+}
+setInterval(tickEvent, 30000);
+
+async function loadLinks() {
+  const r = await api('/api/passes/links');
+  if (r.status !== 200) { if (LINKS_STATE !== 'ok') LINKS_STATE = 'error'; renderLinks(); return; }
+  LINKS = r.data.links || [];
+  EVENT = r.data.event || null;
+  FEAT_PCT = r.data.featuredPercent || 50;
+  LINKS_STATE = 'ok';
+  renderEvent(); renderLinks();
+}
+
+/* 💎 Skip steps */
+async function skipLink(code) {
+  if (!ME.loggedIn) { location.href = LOGIN_URL; return; }
+  const btns = document.querySelectorAll(`[data-skip="${CSS.escape(code)}"]`);
+  btns.forEach((b) => { b.disabled = true; });
+  const r = await api(`/api/passes/unlock/${encodeURIComponent(code)}`, { method: 'POST' });
+  btns.forEach((b) => { b.disabled = false; });
+
+  if (r.status === 200) {
+    const d = r.data;
+    $('dlgInfo').textContent = d.spent
+      ? `Used 1 ad-free link — ${d.unlimited ? 'unlimited' : `${fmt(d.remaining)} left`}.`
+      : 'This link was already unlocked, no link was used.';
+    const a = $('dlgLink'); a.href = d.targetUrl; a.textContent = d.targetUrl;
+    $('unlockDlg').showModal();
+    await Promise.all([loadMe(), loadLinks()]);
+    return;
+  }
+  if (r.status === 401) { location.href = LOGIN_URL; return; }
+  if (r.status === 403 && r.data.error === 'no_slots') {
+    toast('You have no ad-free links left. Pick a pass below.');
+    $('choose').scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
+  toast(r.data.error || 'Something went wrong. Try again.');
+}
+
+/* ═════════ PASSES ═════════ */
+const tiers = () => ME.tiers || [];
+function bestTier() {
+  const fin = tiers().filter((t) => !t.unlimited && t.slots > 0);
+  return fin.length ? fin.reduce((a, b) => (b.robux / b.slots < a.robux / a.slots ? b : a)) : null;
+}
+
+function renderMe() {
+  const me = $('me');
+  if (!ME.loggedIn) {
+    me.className = 'me';
+    me.innerHTML = `<h2>Log in to see your pass</h2><p class="line">Log in with Discord and we show how many links you can still unlock.</p>
+      <div class="cta"><a class="btn primary" href="${LOGIN_URL}">Log in with Discord</a></div>
+      <p class="privacy">We only access your Discord username and avatar. No servers, no messages, no friends list.</p>`;
+    return;
+  }
+  const bonus = ME.firstBonus || { minSlots: 3, extra: 1 };
+  const hasPass = ME.unlimited || ME.slots > 0;
+  if (!hasPass) {
+    me.className = 'me';
+    me.innerHTML = `<h2>You don’t have a pass yet</h2><p class="line">Pick one below. Your first pass with ${bonus.minSlots}+ links comes with ${bonus.extra} free extra link.</p>
+      <div class="cta"><a class="btn primary" href="#choose">See passes</a></div>`;
+    return;
+  }
+  me.className = 'me has';
+  const linked = `<span>Roblox <b>${ME.robloxName ? esc(ME.robloxName) : 'not linked'}</b></span>`;
+  const bought = ME.purchases && ME.purchases.length ? `<span>Purchases <b>${ME.purchases.map(fmt).join(' + ')} Robux</b></span>` : '';
+  if (ME.unlimited) {
+    me.innerHTML = `<h2>♾️ Unlimited</h2><p class="line">You can unlock <b>any link</b> with a pass, with no limit.</p>
+      <div class="meta">${linked}<span>Unlocked with your pass <b>${fmt(ME.unlockedCount || 0)}</b></span></div>`;
+    return;
+  }
+  const pills = [
+    ...(ME.usedNames || []).map((n) => `<span class="slot used">✓ ${esc(n)}</span>`),
+    ...Array.from({ length: Math.min(ME.remaining || 0, 60) }, () => '<span class="slot free">Free slot</span>'),
+  ].join('');
+  me.innerHTML = `
+    <h2>${plural(ME.remaining || 0, 'link')} left</h2>
+    <p class="line">You have <b>${plural(ME.slots, 'slot')}</b> in total${ME.bonus ? ` (including your <b>🎁 +${ME.bonus} first-purchase bonus</b>)` : ''}.</p>
+    <div class="slots">${pills}</div>
+    <div class="meta">${linked}${bought}</div>`;
+}
+
+function renderTiers() {
+  const list = tiers();
+  const bonus = ME.firstBonus || { minSlots: 3, extra: 1 };
+  if (!list.length) { $('tiers').innerHTML = '<li class="note">Loading passes…</li>'; return; }
+  const best = bestTier();
+  const bonusTiers = list.filter((t) => !t.unlimited && t.slots >= bonus.minSlots);
+  const maxSlots = Math.max(1, ...list.filter((t) => !t.unlimited).map((t) => t.slots));
+  const buyBtn = (t, primary) => t.gamePassId
+    ? `<a class="btn ${primary ? 'primary' : 'ghost'}" href="https://www.roblox.com/game-pass/${encodeURIComponent(t.gamePassId)}" target="_blank" rel="noopener noreferrer">Buy on Roblox</a>`
+    : `<span class="btn ghost" aria-disabled="true" style="opacity:.5;cursor:default">Coming soon</span>`;
+
+  $('tiers').innerHTML = list.map((t) => {
+    const price = fmt(t.robux);
+    if (t.unlimited) {
+      return `<li class="tier unl">
+        <div class="price">${price}<small>Robux</small></div>
+        <div class="gain"><div class="what">All links, forever</div>
+          <div class="bar"><i style="width:100%"></i></div>
+          <div class="tags"><span class="tag crown">👑 Everything</span></div></div>
+        ${buyBtn(t, true)}</li>`;
+    }
+    const each = Math.round(t.robux / t.slots);
+    const tags = [
+      t === best ? '<span class="tag best">⭐ Best value</span>' : '',
+      bonusTiers.includes(t) ? `<span class="tag bonus">🎁 +${bonus.extra} on first purchase</span>` : '',
+    ].join('');
+    return `<li class="tier ${t === best ? 'best' : ''}">
+      <div class="price">${price}<small>Robux</small></div>
+      <div class="gain"><div class="what">${plural(t.slots, 'link')}<span class="each">about ${fmt(each)} Robux each</span></div>
+        <div class="bar"><i style="width:${Math.max(6, Math.round((t.slots / maxSlots) * 100))}%"></i></div>
+        ${tags ? `<div class="tags">${tags}</div>` : ''}</div>
+      ${buyBtn(t, t === best)}</li>`;
+  }).join('');
+
+  const fins = list.filter((t) => !t.unlimited && t.slots > 0).sort((a, b) => a.robux - b.robux);
+  $('combo').textContent = fins.length >= 2
+    ? `Passes add up: ${fins[0].robux} + ${fins[1].robux} gives you ${fins[0].slots + fins[1].slots} links.` : '';
+  const names = bonusTiers.map((t) => fmt(t.robux)).join(' or ');
+  $('bonus').innerHTML = bonusTiers.length
+    ? `<span aria-hidden="true">🎁</span><span><b>First-purchase bonus.</b> If your first pass is <b>${names}</b> Robux, you get <b>+${bonus.extra} extra link</b> for free.</span>`
+    : '';
+  $('bonus').style.display = bonusTiers.length ? '' : 'none';
+}
+
+function purchasesFoundText() {
+  return ME.purchases && ME.purchases.length ? ` We found ${ME.purchases.map(fmt).join(' + ')} Robux.` : ' No gamepasses found yet.';
+}
+
+function setBusy(on) {
+  rbx.busy = on;
+  document.querySelectorAll('#rbx button').forEach((b) => { b.disabled = on; });
+}
+
+function renderRoblox() {
+  const box = $('rbx');
+  if (!ME.loggedIn) {
+    box.innerHTML = `<p class="sub" style="margin:0 0 12px">Log in with Discord first, so we know which account to link.</p>
+      <a class="btn primary" href="${LOGIN_URL}">Log in with Discord</a>`;
+    return;
+  }
+  if (ME.robloxName) {
+    box.innerHTML = `<div class="ok"><span aria-hidden="true">✅</span><span>Linked to <b>${esc(ME.robloxName)}</b>.${purchasesFoundText()}</span></div>
+      <div style="margin-top:14px"><button class="btn ghost" id="sync" type="button">Check my purchases</button></div>`;
+    $('sync').onclick = syncPurchases;
+    return;
+  }
+  if (rbx.step === 'idle') {
+    box.innerHTML = `<div class="field"><input class="input" id="uname" placeholder="Roblox username" autocomplete="off" maxlength="20" aria-label="Roblox username" value="${esc(rbx.name)}">
+      <button class="btn primary" id="getcode" type="button">Get my code</button></div><div class="err" id="err"></div>`;
+    $('getcode').onclick = startLink;
+    $('uname').onkeydown = (e) => { if (e.key === 'Enter') startLink(); };
+    return;
+  }
+  box.innerHTML = `<p class="sub" style="margin:0">Paste this code anywhere in the <b>About</b> section of <b>${esc(rbx.name)}</b>’s Roblox profile. It expires in 15 minutes.</p>
+    <div class="code"><span>${esc(rbx.code)}</span><button class="btn ghost" id="copy" type="button">Copy</button></div>
+    <div class="field"><button class="btn primary" id="verify" type="button">I pasted it, verify</button>
+      <button class="btn ghost" id="back" type="button">Use another username</button></div><div class="err" id="err"></div>`;
+  $('copy').onclick = () => { (navigator.clipboard ? navigator.clipboard.writeText(rbx.code) : Promise.reject()).then(() => toast('Code copied'), () => toast('Select the code and copy it')); };
+  $('back').onclick = () => { rbx.step = 'idle'; renderRoblox(); };
+  $('verify').onclick = verifyLink;
+}
+
+async function startLink() {
+  if (rbx.busy) return;
+  const v = $('uname').value.trim();
+  const err = $('err');
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(v)) { err.textContent = 'Enter a valid Roblox username (3 to 20 letters, numbers or underscores).'; return; }
+  err.textContent = ''; setBusy(true);
+  const r = await api('/api/passes/roblox/start', { method: 'POST', body: { username: v } });
+  setBusy(false);
+  if (r.status === 200) { rbx.name = r.data.robloxName; rbx.code = r.data.code; rbx.step = 'code'; renderRoblox(); return; }
+  if (r.status === 401) { location.href = LOGIN_URL; return; }
+  if (r.data.error === 'already_linked') { await loadMe(); return; }
+  err.textContent = r.data.error === 'roblox_taken' ? 'That Roblox account is already linked to another Discord account.' : (r.data.error || 'Something went wrong.');
+}
+
+async function verifyLink() {
+  if (rbx.busy) return;
+  setBusy(true);
+  const r = await api('/api/passes/roblox/verify', { method: 'POST' });
+  setBusy(false);
+  if (r.status === 200) {
+    rbx.step = 'idle'; rbx.name = ''; rbx.code = '';
+    await loadMe();
+    const s = r.data.sync || {};
+    if (s.private) toast('Linked! Your Roblox inventory is private, so set it to public to detect your gamepasses.');
+    else if (s.credited && s.credited.length) toast(`Linked! Purchases found: ${s.credited.map(fmt).join(', ')} Robux.`);
+    else toast('Roblox account linked. No gamepass purchases found yet.');
+    return;
+  }
+  if (r.status === 401) { location.href = LOGIN_URL; return; }
+  const err = $('err');
+  if (r.data.error === 'code_not_found') { err.textContent = `We couldn’t find the code in the profile of ${r.data.robloxName}. Paste it in the About section, save, and try again.`; return; }
+  if (r.data.error === 'no_pending') { rbx.step = 'idle'; renderRoblox(); return; }
+  if (r.data.error === 'roblox_taken') { err.textContent = 'That Roblox account is already linked to another Discord account.'; return; }
+  err.textContent = r.data.error || 'Something went wrong.';
+  if (/expired/i.test(r.data.error || '')) { rbx.step = 'idle'; }
+}
+
+async function syncPurchases() {
+  if (rbx.busy) return;
+  setBusy(true);
+  const r = await api('/api/passes/sync', { method: 'POST' });
+  setBusy(false);
+  if (r.status === 401) { location.href = LOGIN_URL; return; }
+  if (r.status !== 200) { toast(r.data.error || 'Could not check right now.'); return; }
+  const s = r.data.sync || {};
+  await loadMe();
+  if (s.private) toast('Your Roblox inventory is private. Set it to public so we can see your gamepasses.');
+  else if (s.credited && s.credited.length) toast(`New purchases found: ${s.credited.map(fmt).join(', ')} Robux.`);
+  else toast('No new purchases found.');
+}
+
+/* ═════════ Conta ═════════ */
+function renderUser() {
+  $('login').style.display = ME.loggedIn ? 'none' : '';
+  $('who').style.display = ME.loggedIn ? 'flex' : 'none';
+  if (!ME.loggedIn) return;
+  const av = $('avatar');
+  if (ME.user && ME.user.avatar) { av.src = ME.user.avatar; av.hidden = false; } else { av.hidden = true; }
+  $('uname2').textContent = ME.user ? ME.user.discordTag : '';
+  $('supporter').hidden = !ME.supporter;
+}
+
+function renderProgress() {
+  const sec = $('progress');
+  sec.hidden = !ME.loggedIn;
+  if (!ME.loggedIn) return;
+  if (!PROGRESS.length) {
+    $('progressList').innerHTML = '<li class="note">You haven’t started any links yet.<br>Progress will appear here as soon as you start one.</li>';
+    return;
+  }
+  $('progressList').innerHTML = PROGRESS.map((p) => {
+    const total = Math.max(1, p.totalSteps);
+    const pct = Math.min(100, Math.round((p.completedSteps / total) * 100));
+    const ready = p.done || p.revealed;
+    const chip = p.revealed ? '<span class="tag best">Unlocked</span>'
+      : p.done ? '<span class="tag best">Complete</span>'
+      : `<span class="tag pin">${fmt(p.completedSteps)}/${fmt(total)} steps</span>`;
+    return `<li class="row">
+      <div class="info">
+        <h3>${esc(p.name || p.label || `Link ${p.code}`)} ${chip}</h3>
+        <div class="pbar ${ready ? 'done' : ''}"><i style="width:${ready ? 100 : pct}%"></i></div>
+        <div class="stats"><span>Updated ${esc(new Date(p.updatedAt).toLocaleString('en-US'))}</span></div>
+      </div>
+      <div class="actions"><a class="btn ${ready ? 'primary' : 'ghost'}" href="/l/${esc(p.code)}">${ready ? 'View link' : 'Continue'}</a></div>
+    </li>`;
+  }).join('');
+}
+
+async function loadMe() {
+  const r = await api('/api/passes/me');
+  if (r.status === 200) ME = r.data;
+  if (ME.loggedIn) {
+    const p = await api('/api/gateauth/progress');
+    PROGRESS = p.status === 200 && Array.isArray(p.data) ? p.data : [];
+  } else {
+    PROGRESS = [];
+  }
+  renderUser(); renderMe(); renderTiers(); renderRoblox(); renderLinks(); renderProgress();
+}
+
+/* ═════════ Eventos da página ═════════ */
+$('search').addEventListener('input', (e) => { state.query = e.target.value; renderLinks(); });
+$('sorts').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-sort]'); if (!b) return;
+  state.sort = b.dataset.sort;
+  document.querySelectorAll('#sorts .chip').forEach((c) => c.setAttribute('aria-pressed', String(c === b)));
+  renderLinks();
+});
+$('more').addEventListener('click', () => { state.expanded = true; renderLinks(); });
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-skip]');
+  if (b) skipLink(b.dataset.skip);
+});
+$('logout').addEventListener('click', async () => {
+  await api('/api/gateauth/logout', { method: 'POST' });
+  ME = { loggedIn: false, tiers: ME.tiers, firstBonus: ME.firstBonus };
+  rbx.step = 'idle';
+  PROGRESS = [];
+  renderUser(); renderMe(); renderRoblox(); renderLinks(); renderProgress();
+});
+$('dlgCopy').addEventListener('click', () => {
+  (navigator.clipboard ? navigator.clipboard.writeText($('dlgLink').href) : Promise.reject())
+    .then(() => toast('Link copied'), () => toast('Select the link and copy it'));
+});
+$('dlgClose').addEventListener('click', () => $('unlockDlg').close());
+
+renderEvent(); renderLinks(); renderTiers(); renderMe(); renderRoblox();
+if (new URLSearchParams(location.search).get('auth') === 'error') {
+  toast('Discord login failed. Please try again.');
+  history.replaceState(null, '', location.pathname);
+}
+loadLinks(); loadMe();
+setInterval(() => { if (!document.hidden) loadLinks(); }, 60000);
+</script>
+</body>
+</html>
