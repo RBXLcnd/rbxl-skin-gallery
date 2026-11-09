@@ -448,9 +448,218 @@ const gateConfigSchema = new mongoose.Schema({
   abProven:     { type: Boolean, default: false }, // já se viu ≥1 hash válido: só então o modo "bloquear" passa a bloquear
   // "Link do dia": todos os dias um dos links com menos desbloqueios passa para o 1º lugar do painel
   pinCode:      { type: String, default: null },
-  pinDay:       { type: String, default: '' }   // dia (AAAA-MM-DD, no fuso GATE_TIMEZONE) em que foi escolhido
+  pinDay:       { type: String, default: '' },  // dia (AAAA-MM-DD, no fuso GATE_TIMEZONE) em que foi escolhido
+  // 🔥 Streak: X dias seguidos a abrir pelo menos N links por dia dá um prémio (tudo configurável no admin)
+  streakEnabled:     { type: Boolean, default: false },
+  streakDays:        { type: Number, default: 7 },      // dias seguidos necessários
+  streakMinLinks:    { type: Number, default: 2 },      // links a abrir por dia para o dia contar
+  streakRewardType:  { type: String, default: 'slot' }, // slot (link grátis) | percent (menos passos)
+  streakSlots:       { type: Number, default: 1 },      // quantos links grátis (se slot)
+  streakPercent:     { type: Number, default: 20 },     // % de passos a menos (se percent)
+  streakPercentDays: { type: Number, default: 1 },      // durante quantos dias dura o desconto (se percent)
+  // 👥 Convites: cada amigo (que abra N links) dá X% menos passos durante Y dias; cada B amigos dão links grátis
+  inviteEnabled:     { type: Boolean, default: false },
+  invitePercent:     { type: Number, default: 10 },     // % de passos a menos por amigo
+  inviteDays:        { type: Number, default: 2 },      // durante quantos dias
+  inviteMinLinks:    { type: Number, default: 2 },      // links que o amigo tem de abrir para contar
+  inviteBatch:       { type: Number, default: 5 },      // de B em B amigos...
+  inviteBatchSlots:  { type: Number, default: 1 },      // ...ganha este número de links grátis (0 = desligado)
+  // 🏆 Top semanal: os 3 que mais desbloquearam na semana (seg-dom) ganham desconto de passos
+  weeklyEnabled:     { type: Boolean, default: false },
+  weeklyP1:          { type: Number, default: 30 },     // % de passos a menos do 1º
+  weeklyP2:          { type: Number, default: 20 },     // do 2º
+  weeklyP3:          { type: Number, default: 10 },     // do 3º
+  weeklyDays:        { type: Number, default: 1 }       // durante quantos dias dura
 });
 const GateConfig = mongoose.model('GateConfig', gateConfigSchema);
+
+// ─── Recompensas por pessoa (streak, e mais tarde convites/ranking) ───────
+const gateRewardSchema = new mongoose.Schema({
+  discordId:   { type: String, required: true, unique: true },
+  bonusSlots:  { type: Number, default: 0 },          // links grátis ganhos (somam aos do passe)
+  discounts:   { type: [{ percent: Number, endsAt: Date, source: String }], default: [] }, // descontos de passos temporários
+  streak:      { type: Number, default: 0 },          // dias seguidos já feitos
+  streakLast:  { type: String, default: '' },         // último dia (AAAA-MM-DD) que contou para o streak
+  dayKey:      { type: String, default: '' },         // dia a que se refere dayCount
+  dayCount:    { type: Number, default: 0 },          // links abertos nesse dia
+  streakWins:  { type: Number, default: 0 },          // quantas vezes já completou o streak
+  inviteCode:  { type: String, default: undefined },  // o meu código de convite
+  invitedBy:   { type: String, default: null },       // discordId de quem me convidou
+  openCount:   { type: Number, default: 0 },          // links que já abri (para o convite contar)
+  inviteDone:  { type: Boolean, default: false },     // já recompensei quem me convidou
+  friendsQualified: { type: Number, default: 0 },     // amigos que convidei e já abriram links
+  updatedAt:   { type: Date, default: Date.now }
+});
+gateRewardSchema.index({ inviteCode: 1 }, { unique: true, partialFilterExpression: { inviteCode: { $type: 'string' } } });
+const GateReward = mongoose.model('GateReward', gateRewardSchema);
+
+// ── Top semanal ──
+const gateWeeklySchema = new mongoose.Schema({
+  weekKey:  { type: String, required: true, unique: true }, // segunda-feira da semana (AAAA-MM-DD)
+  winners:  { type: [{ rank: Number, discordId: String, discordTag: String, count: Number, percent: Number }], default: [] },
+  paidAt:   { type: Date, default: Date.now }
+});
+const GateWeekly = mongoose.model('GateWeekly', gateWeeklySchema);
+const weeklyRule = (cfg) => cfg && cfg.weekly && cfg.weekly.enabled ? cfg.weekly : null;
+
+// Fuso horário: offset (ms) do GATE_TIMEZONE num instante
+function tzOffsetMs(ms) {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: GATE_TIMEZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const o = {}; for (const x of f.formatToParts(new Date(ms))) o[x.type] = x.value;
+  return Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour, +o.minute, +o.second) - Math.floor(ms / 1000) * 1000;
+}
+// Instante (ms UTC) da meia-noite de AAAA-MM-DD no fuso do site
+function zonedMidnight(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d);
+  return guess - tzOffsetMs(guess - tzOffsetMs(guess));
+}
+// Semana (segunda 00:00 → segunda seguinte 00:00) que contém este instante
+function weekRange(ms) {
+  const wd = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }[new Intl.DateTimeFormat('en-US', { timeZone: GATE_TIMEZONE, weekday: 'short' }).format(new Date(ms))] || 0;
+  const [y, m, d] = dayKey(ms).split('-').map(Number);
+  const iso = (dd) => new Date(Date.UTC(y, m - 1, dd)).toISOString().slice(0, 10);
+  const key = iso(d - wd);
+  return { key, start: zonedMidnight(key), end: zonedMidnight(iso(d - wd + 7)) };
+}
+// Quem mais desbloqueou (com anúncios) entre duas datas. Desempate: quem chegou primeiro a esse número.
+async function topUnlockers(start, end, limit) {
+  const rows = await GatedProgress.aggregate([
+    { $match: { discordId: { $ne: null }, viaPass: { $ne: true }, revealedAt: { $gte: new Date(start), $lt: new Date(end) } } },
+    { $group: { _id: '$discordId', count: { $sum: 1 }, last: { $max: '$revealedAt' } } },
+    { $sort: { count: -1, last: 1, _id: 1 } },
+    { $limit: limit || 10 }
+  ]);
+  const accs = await GateAccount.find({ discordId: { $in: rows.map(r => r._id) } }, 'discordId discordTag').lean();
+  const tag = new Map(accs.map(a => [a.discordId, a.discordTag]));
+  return rows.map((r, i) => ({ rank: i + 1, discordId: r._id, discordTag: tag.get(r._id) || 'Unknown', count: r.count }));
+}
+// Paga a semana que acabou (1 vez; seguro com vários arranques em simultâneo)
+async function settleWeeklyTop() {
+  try {
+    const now = Date.now();
+    const prev = weekRange(weekRange(now).start - 1);
+    try { await GateWeekly.create({ weekKey: prev.key, winners: [] }); }
+    catch (e) { if (e && e.code === 11000) return; throw e; }
+    const rule = weeklyRule(await getGateConfig(true));
+    if (!rule) return; // desligado: a semana fica registada sem prémios
+    const top = await topUnlockers(prev.start, prev.end, 3);
+    const winners = [];
+    for (const t of top) {
+      const percent = [rule.p1, rule.p2, rule.p3][t.rank - 1] || 0;
+      if (!percent || !t.count) continue;
+      await GateReward.updateOne({ discordId: t.discordId }, { $push: { discounts: { percent, endsAt: new Date(now + rule.days * 24 * 3600 * 1000), source: 'weekly' } } }, { upsert: true });
+      winners.push({ rank: t.rank, discordId: t.discordId, discordTag: t.discordTag, count: t.count, percent });
+    }
+    await GateWeekly.updateOne({ weekKey: prev.key }, { $set: { winners } });
+  } catch (e) { console.error('settleWeeklyTop:', e.message); }
+}
+
+// ── Convites ──
+const inviteRule = (cfg) => cfg && cfg.invite && cfg.invite.enabled ? cfg.invite : null;
+const GATE_REF_COOKIE = 'gate_ref';
+
+// O meu código de convite (cria se ainda não tiver)
+async function getInviteCode(discordId) {
+  let d = await GateReward.findOne({ discordId }, 'inviteCode').lean();
+  if (d && d.inviteCode) return d.inviteCode;
+  for (let i = 0; i < 5; i++) {
+    const code = crypto.randomBytes(4).toString('hex');
+    try {
+      await GateReward.updateOne({ discordId }, { $set: { inviteCode: code } }, { upsert: true });
+      return code;
+    } catch (e) { if (!(e && e.code === 11000)) throw e; }
+  }
+  return null;
+}
+
+// Liga uma conta NOVA a quem a convidou (só se a conta acabou de ser criada)
+async function attachInvite(newDiscordId, refCode) {
+  try {
+    if (!refCode || !/^[a-f0-9]{8}$/.test(refCode)) return;
+    const inviter = await GateReward.findOne({ inviteCode: refCode }, 'discordId').lean();
+    if (!inviter || inviter.discordId === newDiscordId) return;
+    await GateReward.updateOne({ discordId: newDiscordId, invitedBy: null }, { $set: { invitedBy: inviter.discordId } }, { upsert: true });
+  } catch (e) { if (!(e && e.code === 11000)) console.error('attachInvite:', e.message); }
+}
+
+// O amigo abriu mais um link: se chegou ao mínimo, recompensa quem o convidou (1 vez por amigo)
+async function creditInviter(friendDoc, rule) {
+  if (!friendDoc.invitedBy || friendDoc.inviteDone || friendDoc.openCount < rule.minLinks) return null;
+  // atómico: só um pedido consegue marcar este amigo como pago
+  const claimed = await GateReward.updateOne({ discordId: friendDoc.discordId, inviteDone: { $ne: true } }, { $set: { inviteDone: true } });
+  if (!claimed.modifiedCount) return null;
+  const inv = await GateReward.findOneAndUpdate({ discordId: friendDoc.invitedBy }, { $inc: { friendsQualified: 1 } }, { upsert: true, new: true });
+  const upd = { $push: { discounts: { percent: rule.percent, endsAt: new Date(Date.now() + rule.days * 24 * 3600 * 1000), source: 'invite' } } };
+  let slots = 0;
+  if (rule.batch > 0 && rule.batchSlots > 0 && inv.friendsQualified % rule.batch === 0) { slots = rule.batchSlots; upd.$inc = { bonusSlots: slots }; }
+  await GateReward.updateOne({ discordId: friendDoc.invitedBy }, upd);
+  return { inviter: friendDoc.invitedBy, percent: rule.percent, days: rule.days, slots };
+}
+
+// Regra do streak atual (a partir da config)
+const streakRule = (cfg) => cfg && cfg.streak && cfg.streak.enabled ? cfg.streak : null;
+
+// Avança o streak quando a pessoa abre um link (função pura, fácil de testar).
+// state: {streak, streakLast, dayKey, dayCount}; devolve o novo estado + se ganhou o prémio.
+function advanceStreak(state, today, yesterday, rule) {
+  const st = { streak: state.streak || 0, streakLast: state.streakLast || '', dayKey: state.dayKey || '', dayCount: state.dayCount || 0 };
+  if (st.dayKey !== today) { st.dayKey = today; st.dayCount = 0; }
+  st.dayCount += 1;
+  let won = false;
+  // o dia só conta quando chega exatamente ao mínimo de links (e só uma vez por dia)
+  if (st.dayCount >= rule.minLinks && st.streakLast !== today) {
+    st.streak = st.streakLast === yesterday ? st.streak + 1 : 1;
+    st.streakLast = today;
+    if (st.streak >= rule.days) { won = true; st.streak = 0; }
+  }
+  return { state: st, won };
+}
+
+// Chamar quando alguém abre (revela) um link pela 1ª vez. Devolve info do streak (ou null se estiver desligado).
+async function recordLinkOpen(discordId) {
+  try {
+    const cfg = await getGateConfig();
+    const rule = streakRule(cfg);
+    const inv = inviteRule(cfg);
+    if (!discordId || (!rule && !inv)) return null;
+    // conta os links abertos (para o convite) e, se for o caso, recompensa quem convidou
+    const doc = await GateReward.findOneAndUpdate({ discordId }, { $inc: { openCount: 1 } }, { upsert: true, new: true });
+    if (inv) { try { await creditInviter(doc, inv); } catch (e) { console.error('creditInviter:', e.message); } }
+    if (!rule) return null;
+    const today = dayKey(), yesterday = dayKey(Date.now() - 24 * 3600 * 1000);
+    const { state, won } = advanceStreak(doc, today, yesterday, rule);
+    doc.streak = state.streak; doc.streakLast = state.streakLast; doc.dayKey = state.dayKey; doc.dayCount = state.dayCount;
+    doc.updatedAt = new Date();
+    let reward = null;
+    if (won) {
+      doc.streakWins += 1;
+      if (rule.type === 'percent') {
+        doc.discounts.push({ percent: rule.percent, endsAt: new Date(Date.now() + rule.percentDays * 24 * 3600 * 1000), source: 'streak' });
+        reward = { type: 'percent', percent: rule.percent, days: rule.percentDays };
+      } else {
+        doc.bonusSlots += rule.slots;
+        reward = { type: 'slot', slots: rule.slots };
+      }
+    }
+    await doc.save();
+    return { streak: doc.streak, days: rule.days, todayCount: doc.dayCount, minLinks: rule.minLinks, reward };
+  } catch (e) { console.error('recordLinkOpen:', e.message); return null; }
+}
+
+// Maior desconto de passos ativo desta pessoa (0-100)
+async function userDiscountPercent(discordId) {
+  if (!discordId) return 0;
+  const d = await GateReward.findOne({ discordId }, 'discounts').lean();
+  const now = Date.now();
+  // descontos somam (ex.: 3 amigos = 30%), com máximo de 100
+  return Math.min(100, ((d && d.discounts) || []).filter(x => x.endsAt && new Date(x.endsAt).getTime() > now).reduce((a, x) => a + (x.percent || 0), 0));
+}
+// Config + desconto pessoal (para os sítios onde sabemos quem é a pessoa)
+async function cfgFor(discordId) {
+  const cfg = await getGateConfig();
+  return { ...cfg, userPercent: await userDiscountPercent(discordId) };
+}
 
 const GATE_FEATURED_DEFAULT_PERCENT = 50;
 const GATE_FEATURED_HOURS = 24; // quanto tempo cada link escolhido fica em destaque
@@ -546,6 +755,19 @@ async function getGateConfig(force = false) {
     abMode: ['enforce', 'log', 'off'].includes(d.abMode) ? d.abMode : 'log',
     abProven: !!d.abProven,
     pin: GATE_DAILY_PIN && d.pinCode ? { code: d.pinCode } : null,
+    streak: {
+      enabled: !!d.streakEnabled, days: d.streakDays || 7, minLinks: d.streakMinLinks || 2,
+      type: d.streakRewardType === 'percent' ? 'percent' : 'slot',
+      slots: d.streakSlots || 1, percent: d.streakPercent || 20, percentDays: d.streakPercentDays || 1
+    },
+    weekly: {
+      enabled: !!d.weeklyEnabled, p1: d.weeklyP1 == null ? 30 : d.weeklyP1, p2: d.weeklyP2 == null ? 20 : d.weeklyP2,
+      p3: d.weeklyP3 == null ? 10 : d.weeklyP3, days: d.weeklyDays || 1
+    },
+    invite: {
+      enabled: !!d.inviteEnabled, percent: d.invitePercent || 10, days: d.inviteDays || 2,
+      minLinks: d.inviteMinLinks || 2, batch: d.inviteBatch == null ? 5 : d.inviteBatch, batchSlots: d.inviteBatchSlots == null ? 1 : d.inviteBatchSlots
+    },
     event: d.eventEndsAt && d.eventEndsAt.getTime() > now
       ? { name: d.eventName, factor: d.eventFactor, endsAt: d.eventEndsAt } : null,
     // só está "em destaque" durante as 24h; no resto do ciclo não há nenhum
@@ -557,7 +779,8 @@ async function getGateConfig(force = false) {
 }
 const invalidateGateConfig = () => { _gateCfg.at = 0; };
 // Roda o destaque ao minuto, mesmo sem ninguém a abrir links
-setInterval(() => { getGateConfig(true).catch(() => {}); }, 60 * 1000).unref();
+setInterval(() => { getGateConfig(true).catch(() => {}); settleWeeklyTop(); }, 60 * 1000).unref();
+setTimeout(() => settleWeeklyTop(), 15 * 1000).unref();
 
 // Quantos passos este link precisa AGORA (evento e destaque; ganha o que reduz mais).
 // Arredonda, mínimo 1.
@@ -568,6 +791,7 @@ function effectiveSteps(link, cfg) {
   if (cfg && cfg.featured && cfg.featured.code && cfg.featured.code === link.code) {
     factor = Math.min(factor, (100 - cfg.featured.percent) / 100);
   }
+  if (cfg && cfg.userPercent > 0) factor = Math.min(factor, (100 - cfg.userPercent) / 100); // desconto pessoal (prémios)
   return Math.max(1, Math.min(full, Math.round(full * factor)));
 }
 
@@ -628,15 +852,19 @@ function computePassTotals(purchases) {
 }
 
 async function buildPassData(discordId) {
-  const [pass, rb] = await Promise.all([
+  const [pass, rb, rw] = await Promise.all([
     GatePass.findOne({ discordId }).lean(),
-    GateRoblox.findOne({ discordId, verifiedAt: { $ne: null } }).lean()
+    GateRoblox.findOne({ discordId, verifiedAt: { $ne: null } }).lean(),
+    GateReward.findOne({ discordId }, 'bonusSlots').lean()
   ]);
-  const { unlimited, slots, bonus } = computePassTotals(pass && pass.purchases);
+  const tot = computePassTotals(pass && pass.purchases);
+  const rewardSlots = (rw && rw.bonusSlots) || 0;
+  const { unlimited, bonus } = tot;
+  const slots = tot.slots + rewardSlots;
   const used = pass ? pass.spentCodes.length : 0;
   return {
     unlimited, slots, used, remaining: Math.max(0, slots - used),
-    bonus, firstBonus: { minSlots: GATE_FIRST_BONUS_MIN_SLOTS, extra: GATE_FIRST_BONUS_EXTRA },
+    bonus, rewardSlots, firstBonus: { minSlots: GATE_FIRST_BONUS_MIN_SLOTS, extra: GATE_FIRST_BONUS_EXTRA },
     tiers: GATE_PASS_TIERS.map(t => ({ robux: t.robux, slots: t.slots || 0, unlimited: !!t.unlimited, gamePassId: t.gamePassId || null })),
     robloxName: rb ? rb.robloxName : null
   };
@@ -2582,8 +2810,9 @@ async function gatePremiumUnlock(code, discordId) {
     { upsert: true }
   );
   await GatedLink.updateOne({ code: link.code }, { $inc: { clicks: 1 } });
+  const streak = await recordLinkOpen(discordId);
   const after = await buildPassData(discordId);
-  return { status: 200, body: { targetUrl: link.targetUrl, spent, unlimited: after.unlimited, remaining: after.remaining } };
+  return { status: 200, body: { targetUrl: link.targetUrl, spent, unlimited: after.unlimited, remaining: after.remaining, streak } };
 }
 
 // ── Ligar a conta Roblox (prova: código na descrição do perfil) ──
@@ -2660,9 +2889,75 @@ app.get('/api/passes/links', async (req, res) => {
     links: items.map(l => botView(l, cfg)),
     tags: tags.map(t => ({ id: t.id, name: t.name })),
     event: cfg.event ? { name: cfg.event.name, factor: cfg.event.factor, endsAt: cfg.event.endsAt } : null,
-    featuredPercent: cfg.featured ? cfg.featured.percent : null
+    featuredPercent: cfg.featured ? cfg.featured.percent : null,
+    streakRule: streakRule(cfg),
+    inviteRule: inviteRule(cfg),
+    weeklyRule: weeklyRule(cfg)
   });
 });
+
+// Top da semana atual (ao vivo) + vencedores da semana passada
+app.get('/api/passes/weekly', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const cfg = await getGateConfig();
+  const rule = weeklyRule(cfg);
+  if (!rule) return res.json({ rule: null });
+  const w = weekRange(Date.now());
+  const [top, last] = await Promise.all([topUnlockers(w.start, w.end, 3), GateWeekly.findOne({ winners: { $ne: [] } }).sort({ weekKey: -1 }).lean()]);
+  let mine = null;
+  const account = await getGateAccount(req);
+  if (account) {
+    const all = await topUnlockers(w.start, w.end, 5000);
+    const m = all.find(x => x.discordId === account.discordId);
+    if (m) mine = { rank: m.rank, count: m.count };
+  }
+  res.json({
+    rule, endsAt: new Date(w.end),
+    top: top.map(t => ({ rank: t.rank, discordTag: t.discordTag, count: t.count, percent: [rule.p1, rule.p2, rule.p3][t.rank - 1] })),
+    mine,
+    last: last ? { weekKey: last.weekKey, winners: last.winners.map(x => ({ rank: x.rank, discordTag: x.discordTag, count: x.count, percent: x.percent })) } : null
+  });
+});
+
+// Estado das minhas recompensas (streak + descontos ativos)
+async function rewardsFor(discordId) {
+  const cfg = await getGateConfig();
+  const rule = streakRule(cfg);
+  const d = await GateReward.findOne({ discordId }).lean();
+  const today = dayKey(), yesterday = dayKey(Date.now() - 24 * 3600 * 1000);
+  const now = Date.now();
+  // se falhou um dia, o streak já está perdido (só se mostra se ainda for válido)
+  const alive = d && (d.streakLast === today || d.streakLast === yesterday);
+  const discounts = ((d && d.discounts) || []).filter(x => x.endsAt && new Date(x.endsAt).getTime() > now).map(x => ({ percent: x.percent, endsAt: x.endsAt, source: x.source }));
+  return {
+    streak: {
+      rule,
+      current: rule && alive ? d.streak : 0,
+      doneToday: !!(d && d.streakLast === today),
+      todayCount: d && d.dayKey === today ? d.dayCount : 0,
+      wins: (d && d.streakWins) || 0
+    },
+    bonusSlots: (d && d.bonusSlots) || 0,
+    discounts,
+    invites: await invitesFor(discordId, cfg, d)
+  };
+}
+async function invitesFor(discordId, cfg, d) {
+  const rule = inviteRule(cfg);
+  if (!rule) return { rule: null };
+  const code = await getInviteCode(discordId);
+  const [joined, total] = await Promise.all([
+    GateReward.countDocuments({ invitedBy: discordId }),
+    GateReward.countDocuments({ invitedBy: discordId, inviteDone: true })
+  ]);
+  const q = total;
+  return {
+    rule, code, path: '/i/' + code,
+    joined, qualified: q,
+    untilBatch: rule.batch > 0 && rule.batchSlots > 0 ? rule.batch - (q % rule.batch) : null,
+    invitedBy: !!(d && d.invitedBy)
+  };
+}
 
 // Quem sou eu + o meu passe. Sem login devolve só os escalões.
 app.get('/api/passes/me', async (req, res) => {
@@ -2687,7 +2982,8 @@ app.get('/api/passes/me', async (req, res) => {
     supporter: purchases.length > 0,
     unlockedCodes: codes,
     usedNames: spent.map(c => nameOf.get(c) || 'Link ' + c),
-    unlockedCount: codes.length
+    unlockedCount: codes.length,
+    rewards: await rewardsFor(id)
   });
 });
 
@@ -2862,7 +3158,7 @@ app.get('/api/gate/:code/status', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code }).lean();
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
-  const cfg = await getGateConfig();
+  const cfg = await cfgFor(account.discordId);
   const total = effectiveSteps(link, cfg);
   const isDone = progressDone(prog, link, cfg);
   const tagDocs = (link.tags && link.tags.length) ? await GateTag.find({ id: { $in: link.tags } }).sort({ name: 1 }).lean() : [];
@@ -2894,7 +3190,7 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   const n = parseInt(req.params.n, 10);
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
 
-  const goCfg = await getGateConfig();
+  const goCfg = await cfgFor(account.discordId);
   if (progressDone(prog, link, goCfg)) return res.redirect('/l/' + req.params.code); // já desbloqueado: não pede mais passos
   if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > effectiveSteps(link, goCfg)) {
     return res.redirect('/l/' + req.params.code);
@@ -2978,7 +3274,7 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   // Completou os passos que o link pedia AGORA (talvez com evento/destaque):
   // fica desbloqueado para sempre, mesmo que depois voltem a pedir mais.
   const doneLink = await GatedLink.findOne({ code }).lean();
-  if (doneLink && !prog.doneAt && prog.completedSteps >= effectiveSteps(doneLink, await getGateConfig())) {
+  if (doneLink && !prog.doneAt && prog.completedSteps >= effectiveSteps(doneLink, await cfgFor(prog.discordId))) {
     prog.doneAt = new Date();
   }
   await prog.save();
@@ -2991,16 +3287,18 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
-  if (!progressDone(prog, link, await getGateConfig())) {
+  if (!progressDone(prog, link, await cfgFor(account.discordId))) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
+  let streak = null;
   if (!prog.revealedAt) {
     prog.revealedAt = new Date();
     await prog.save();
     link.clicks += 1;
     await link.save();
+    streak = await recordLinkOpen(account.discordId);
   }
-  res.json({ targetUrl: link.targetUrl });
+  res.json({ targetUrl: link.targetUrl, streak });
 });
 
 // Página pública: sem sessão Discord, vai primeiro para o login e volta aqui.
@@ -3010,6 +3308,79 @@ app.get('/l/:code', async (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'gate.html'));
 });
 
+
+// Link de convite: guarda quem convidou durante 30 dias e manda para a página
+app.get('/i/:code', (req, res) => {
+  const c = String(req.params.code || '').toLowerCase();
+  if (/^[a-f0-9]{8}$/.test(c)) res.cookie(GATE_REF_COOKIE, c, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 30 * 24 * 3600 * 1000 });
+  res.redirect('/passes');
+});
+
+// ─── Admin: recompensas (streak, convites) ──────────────────────
+const streakCfgOut = (d) => ({
+  enabled: !!d.streakEnabled, days: d.streakDays, minLinks: d.streakMinLinks,
+  type: d.streakRewardType, slots: d.streakSlots, percent: d.streakPercent, percentDays: d.streakPercentDays
+});
+const inviteCfgOut = (d) => ({
+  enabled: !!d.inviteEnabled, percent: d.invitePercent, days: d.inviteDays,
+  minLinks: d.inviteMinLinks, batch: d.inviteBatch, batchSlots: d.inviteBatchSlots
+});
+const weeklyCfgOut = (d) => ({ enabled: !!d.weeklyEnabled, p1: d.weeklyP1, p2: d.weeklyP2, p3: d.weeklyP3, days: d.weeklyDays });
+app.get('/api/admin/rewards-config', adminAuth, async (req, res) => {
+  const d = await getGateConfigDoc();
+  res.json({ streak: streakCfgOut(d), invite: inviteCfgOut(d), weekly: weeklyCfgOut(d) });
+});
+app.post('/api/admin/rewards-config', adminAuth, async (req, res) => {
+  const b = (req.body && req.body.streak) || {};
+  const int = (v, lo, hi) => { const n = parseInt(v, 10); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
+  const d = await getGateConfigDoc();
+  if ('enabled' in b) d.streakEnabled = !!b.enabled;
+  if ('type' in b) { if (!['slot', 'percent'].includes(b.type)) return res.status(400).json({ error: 'Tipo de prémio inválido' }); d.streakRewardType = b.type; }
+  for (const [key, field, lo, hi, label] of [
+    ['days', 'streakDays', 1, 60, 'Dias seguidos (1-60)'],
+    ['minLinks', 'streakMinLinks', 1, 50, 'Links por dia (1-50)'],
+    ['slots', 'streakSlots', 1, 100, 'Links grátis (1-100)'],
+    ['percent', 'streakPercent', 1, 100, 'Percentagem (1-100)'],
+    ['percentDays', 'streakPercentDays', 1, 30, 'Duração do desconto em dias (1-30)']
+  ]) {
+    if (!(key in b)) continue;
+    const n = int(b[key], lo, hi);
+    if (n === null) return res.status(400).json({ error: label + ' inválido' });
+    d[field] = n;
+  }
+  const ib = req.body && req.body.invite;
+  if (ib) {
+    if ('enabled' in ib) d.inviteEnabled = !!ib.enabled;
+    for (const [key, field, lo, hi, label] of [
+      ['percent', 'invitePercent', 1, 100, 'Percentagem por amigo (1-100)'],
+      ['days', 'inviteDays', 1, 30, 'Dias do desconto (1-30)'],
+      ['minLinks', 'inviteMinLinks', 1, 50, 'Links que o amigo abre (1-50)'],
+      ['batch', 'inviteBatch', 0, 100, 'Amigos por prémio (0-100)'],
+      ['batchSlots', 'inviteBatchSlots', 0, 100, 'Links grátis por prémio (0-100)']
+    ]) {
+      if (!(key in ib)) continue;
+      const n = int(ib[key], lo, hi);
+      if (n === null) return res.status(400).json({ error: label + ' inválido' });
+      d[field] = n;
+    }
+  }
+  const wb = req.body && req.body.weekly;
+  if (wb) {
+    if ('enabled' in wb) d.weeklyEnabled = !!wb.enabled;
+    for (const [key, field, lo, hi, label] of [
+      ['p1', 'weeklyP1', 0, 100, '% do 1º (0-100)'], ['p2', 'weeklyP2', 0, 100, '% do 2º (0-100)'],
+      ['p3', 'weeklyP3', 0, 100, '% do 3º (0-100)'], ['days', 'weeklyDays', 1, 30, 'Dias do desconto (1-30)']
+    ]) {
+      if (!(key in wb)) continue;
+      const n = int(wb[key], lo, hi);
+      if (n === null) return res.status(400).json({ error: label + ' inválido' });
+      d[field] = n;
+    }
+  }
+  await d.save();
+  invalidateGateConfig();
+  res.json({ streak: streakCfgOut(d), invite: inviteCfgOut(d), weekly: weeklyCfgOut(d) });
+});
 
 // ─── Admin: anti-bypass do Linkvertise ─────────────────────────
 app.get('/api/admin/anti-bypass', adminAuth, async (req, res) => {
@@ -3114,6 +3485,7 @@ app.get('/api/gateauth/callback', async (req, res) => {
       : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
 
     let account = await GateAccount.findOne({ discordId: profile.id });
+    const isNewAccount = !account;
     if (!account) {
       account = await GateAccount.create({
         discordId: profile.id,
@@ -3138,6 +3510,10 @@ app.get('/api/gateauth/callback', async (req, res) => {
       httpOnly: true, secure: true, sameSite: 'lax',
       maxAge: GATE_COOKIE_MAX_AGE_MS // 1 ano
     });
+
+    // Convite: só conta se a conta é NOVA (quem já tinha conta não pode ser "convidado")
+    if (isNewAccount && req.cookies && req.cookies[GATE_REF_COOKIE]) await attachInvite(profile.id, String(req.cookies[GATE_REF_COOKIE]));
+    res.clearCookie(GATE_REF_COOKIE);
 
     const from = /^[A-Za-z0-9_-]{0,32}$/.test(stateFrom) ? stateFrom : '';
     if (from === '__lv__') return res.redirect('/linkvertise');
@@ -3167,7 +3543,7 @@ app.get('/api/gateauth/progress', async (req, res) => {
   const codes = progresses.map(p => p.code);
   const links = await GatedLink.find({ code: { $in: codes } }).lean();
   const linkByCode = Object.fromEntries(links.map(l => [l.code, l]));
-  const cfg = await getGateConfig();
+  const cfg = await cfgFor(account.discordId);
   const out = progresses
     .filter(p => linkByCode[p.code])
     .map(p => {
