@@ -397,6 +397,7 @@ const gatedLinkSchema = new mongoose.Schema({
   name:      { type: String, default: '' },    // nome público do link (mostrado no painel do bot)
   hasImage:  { type: Boolean, default: false },
   likedBy:   { type: [String], default: [] },  // Discord IDs que deram 👍 (só quem desbloqueou pode)
+  tags:      { type: [String], default: [] },  // ids das GateTag (catálogo criado pelo admin)
   imageVersion: { type: Number, default: 0 },  // muda sempre que a foto muda (cache-bust)
   createdAt: { type: Date, default: Date.now }
 });
@@ -409,6 +410,23 @@ const gatedImageSchema = new mongoose.Schema({
   contentType: { type: String, required: true }
 });
 const GatedImage = mongoose.model('GatedImage', gatedImageSchema);
+
+// Tags dos links bloqueados (catálogo criado pelo admin; as pessoas pesquisam/filtram por elas)
+const gateTagSchema = new mongoose.Schema({
+  id:        { type: String, required: true, unique: true },
+  name:      { type: String, required: true, unique: true },
+  createdAt: { type: Date, default: Date.now }
+});
+const GateTag = mongoose.model('GateTag', gateTagSchema);
+
+// Só deixa passar ids de tags que existem mesmo (sem repetidos)
+async function validGateTagIds(ids) {
+  if (!Array.isArray(ids)) return [];
+  const wanted = [...new Set(ids.map(String))].slice(0, 30);
+  const found = await GateTag.find({ id: { $in: wanted } }, 'id').lean();
+  const ok = new Set(found.map(t => t.id));
+  return wanted.filter(id => ok.has(id));
+}
 
 // ─── Config do Gate: evento de passos reduzidos + link em destaque ─────────
 const gateConfigSchema = new mongoose.Schema({
@@ -558,11 +576,11 @@ function effectiveSteps(link, cfg) {
 // automaticamente, põe o ID do gamepass em cada escalão (gamePassId).
 // Também dá para sobrepor tudo com a variável GATE_PASS_TIERS (JSON).
 let GATE_PASS_TIERS = [
-  { robux: 275,  slots: 1,  gamePassId: null },
-  { robux: 500,  slots: 2,  gamePassId: null },
-  { robux: 1000, slots: 5,  gamePassId: null },
-  { robux: 2500, slots: 15, gamePassId: null },
-  { robux: 5000, unlimited: true, gamePassId: null },
+  { robux: 275,  slots: 1,  gamePassId: '2070248250' },
+  { robux: 500,  slots: 2,  gamePassId: '2071416798' },
+  { robux: 1000, slots: 5,  gamePassId: '2067320508' },
+  { robux: 2500, slots: 15, gamePassId: '2071990455' },
+  { robux: 5000, unlimited: true, gamePassId: '2071862492' },
 ];
 try { if (process.env.GATE_PASS_TIERS) GATE_PASS_TIERS = JSON.parse(process.env.GATE_PASS_TIERS); } catch (e) { console.error('GATE_PASS_TIERS inválido:', e.message); }
 
@@ -693,6 +711,7 @@ const gatedProgressSchema = new mongoose.Schema({
   pendingIp:     { type: String, default: null }, // IP of whoever clicked "Continue" — used as a safety net if the cookie gets lost on the round trip to Linkvertise
   discordId:     { type: String, default: null }, // Discord account (GateAccount) this progress is linked to, so it shows up on the profile page
   revealedAt:    { type: Date, default: null },
+  doneAt:        { type: Date, default: null },  // quando completou TODOS os passos que o link pedia nesse momento (evento/destaque incluídos). Fica para sempre.
   viaPass:       { type: Boolean, default: false }, // desbloqueado com o passe de Robux (não conta no ranking)
   updatedAt:     { type: Date, default: Date.now }
 });
@@ -702,6 +721,14 @@ gatedProgressSchema.index({ sessionId: 1 });
 gatedProgressSchema.index({ code: 1, pendingStep: 1, pendingIp: 1 });
 gatedProgressSchema.index({ discordId: 1, updatedAt: -1 });
 const GatedProgress = mongoose.model('GatedProgress', gatedProgressSchema);
+
+// Um link desbloqueado fica desbloqueado. Se alguém completou os passos durante um
+// evento/destaque (ex.: 3 em vez de 4) NÃO volta a pedir os que "faltam" quando a
+// promoção acaba: conta o que já foi revelado, o que já foi completado (doneAt)
+// ou o que ainda cumpre os passos exigidos agora.
+function progressDone(prog, link, cfg) {
+  return !!(prog && (prog.revealedAt || prog.doneAt || prog.completedSteps >= effectiveSteps(link, cfg)));
+}
 
 // Migração única no arranque: junta duplicados (mesma conta + mesmo link) e
 // sincroniza os índices (remove o antigo índice único code+sessionId).
@@ -2212,6 +2239,9 @@ app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
       try { await storeGatedImageFromDataUrl(doc.code, req.body.imageData); }
       catch (e) { await GatedLink.deleteOne({ code: doc.code }); return res.status(400).json({ error: e.message }); }
     }
+    if (Array.isArray(req.body.tags)) {
+      await GatedLink.updateOne({ code: doc.code }, { $set: { tags: await validGateTagIds(req.body.tags) } });
+    }
     res.json(await GatedLink.findOne({ code: doc.code }).lean());
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -2222,9 +2252,10 @@ app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
 app.patch('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
-  const { name, imageData, removeImage } = req.body || {};
+  const { name, imageData, removeImage, tags } = req.body || {};
   try {
     if (typeof name === 'string') { link.name = name.trim().slice(0, 100); await link.save(); }
+    if (Array.isArray(tags)) await GatedLink.updateOne({ code: link.code }, { $set: { tags: await validGateTagIds(tags) } });
     if (removeImage) {
       await GatedImage.deleteOne({ code: link.code });
       await GatedLink.updateOne({ code: link.code }, { $set: { hasImage: false }, $inc: { imageVersion: 1 } });
@@ -2234,6 +2265,33 @@ app.patch('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
+});
+
+// ─── Admin: tags dos links bloqueados ──────────────────────────
+app.get('/api/admin/gate-tags', adminAuth, async (req, res) => {
+  const [tags, usage] = await Promise.all([
+    GateTag.find().sort({ name: 1 }).lean(),
+    GatedLink.aggregate([{ $unwind: '$tags' }, { $group: { _id: '$tags', n: { $sum: 1 } } }])
+  ]);
+  const used = Object.fromEntries(usage.map(u => [u._id, u.n]));
+  res.json(tags.map(t => ({ id: t.id, name: t.name, links: used[t.id] || 0 })));
+});
+
+app.post('/api/admin/gate-tags', adminAuth, async (req, res) => {
+  const name = String((req.body && req.body.name) || '').replace(/^#+/, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!name) return res.status(400).json({ error: 'Falta o nome da tag' });
+  const exists = await GateTag.findOne({ name: { $regex: `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } }).lean();
+  if (exists) return res.status(409).json({ error: 'Essa tag já existe' });
+  const tag = await GateTag.create({ id: generateId(), name });
+  res.json({ id: tag.id, name: tag.name, links: 0 });
+});
+
+app.delete('/api/admin/gate-tags/:id', adminAuth, async (req, res) => {
+  const id = String(req.params.id);
+  const result = await GateTag.deleteOne({ id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: 'Tag não encontrada' });
+  await GatedLink.updateMany({ tags: id }, { $pull: { tags: id } }); // sai de todos os links
+  res.json({ success: true });
 });
 
 // ─── API para o bot do Discord (protegida por BOT_API_KEY) ─────
@@ -2266,6 +2324,7 @@ function botView(l, cfg) {
     featured: feat, featuredEndsAt: feat ? cfg.featured.endsAt : null,
     pinned: !!(cfg.pin && cfg.pin.code === l.code),
     hasImage: !!l.hasImage, imageVersion: l.imageVersion || 0,
+    tags: l.tags || [],
     url: `${SITE_URL}/l/${l.code}`, createdAt: l.createdAt
   };
 }
@@ -2351,7 +2410,7 @@ app.delete('/api/bot/gate-featured', botAuth, async (req, res) => {
 // ── Likes e "já desbloqueou?" ──
 async function isUnlockedFor(link, discordId, cfg) {
   const prog = await GatedProgress.findOne({ code: link.code, discordId }).lean();
-  return !!(prog && (prog.revealedAt || prog.completedSteps >= effectiveSteps(link, cfg)));
+  return progressDone(prog, link, cfg);
 }
 app.get('/api/bot/gated-links/:code/me', botAuth, async (req, res) => {
   const discordId = String(req.query.discordId || '');
@@ -2553,10 +2612,11 @@ const publicTiers = () => GATE_PASS_TIERS.map(t => ({ robux: t.robux, slots: t.s
 
 // Lista de links (sem o destino final nem os URLs dos passos) + evento + destaque
 app.get('/api/passes/links', async (req, res) => {
-  const [items, cfg] = await Promise.all([GatedLink.find({}, '-targetUrl').sort({ createdAt: -1 }).lean(), getGateConfig()]);
+  const [items, cfg, tags] = await Promise.all([GatedLink.find({}, '-targetUrl').sort({ createdAt: -1 }).lean(), getGateConfig(), GateTag.find().sort({ name: 1 }).lean()]);
   res.set('Cache-Control', 'no-store');
   res.json({
     links: items.map(l => botView(l, cfg)),
+    tags: tags.map(t => ({ id: t.id, name: t.name })),
     event: cfg.event ? { name: cfg.event.name, factor: cfg.event.factor, endsAt: cfg.event.endsAt } : null,
     featuredPercent: cfg.featured ? cfg.featured.percent : null
   });
@@ -2724,6 +2784,7 @@ async function claimAnonProgress(discordId, sid) {
     if (mine) {
       mine.completedSteps = Math.max(mine.completedSteps, a.completedSteps);
       mine.revealedAt = mine.revealedAt || a.revealedAt;
+      mine.doneAt = mine.doneAt || a.doneAt;
       await mine.save();
       await GatedProgress.deleteOne({ _id: a._id });
     }
@@ -2761,15 +2822,22 @@ app.get('/api/gate/:code/status', async (req, res) => {
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
   const cfg = await getGateConfig();
   const total = effectiveSteps(link, cfg);
+  const isDone = progressDone(prog, link, cfg);
+  const tagDocs = (link.tags && link.tags.length) ? await GateTag.find({ id: { $in: link.tags } }).sort({ name: 1 }).lean() : [];
   res.json({
     label: link.label,
     name: link.name || '',
+    hasImage: !!link.hasImage,
+    imageVersion: link.imageVersion || 0,
+    tags: tagDocs.map(t => t.name),
+    clicks: link.clicks || 0,
+    likes: (link.likedBy || []).length,
     totalSteps: total,
     fullSteps: link.steps.length,
     event: cfg.event ? { name: cfg.event.name, endsAt: cfg.event.endsAt } : null,
     featured: !!(cfg.featured && cfg.featured.code === link.code),
-    completedSteps: prog.completedSteps,
-    done: prog.completedSteps >= total,
+    completedSteps: isDone ? Math.max(prog.completedSteps, total) : prog.completedSteps,
+    done: isDone,
     revealed: !!prog.revealedAt
   });
 });
@@ -2784,7 +2852,9 @@ app.get('/api/gate/:code/step/:n/go', async (req, res) => {
   const n = parseInt(req.params.n, 10);
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
 
-  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > effectiveSteps(link, await getGateConfig())) {
+  const goCfg = await getGateConfig();
+  if (progressDone(prog, link, goCfg)) return res.redirect('/l/' + req.params.code); // já desbloqueado: não pede mais passos
+  if (!Number.isInteger(n) || n !== prog.completedSteps + 1 || n > effectiveSteps(link, goCfg)) {
     return res.redirect('/l/' + req.params.code);
   }
 
@@ -2863,6 +2933,12 @@ app.get('/api/gate/:code/step/:n/confirm', async (req, res) => {
   prog.pendingStep = null;
   prog.pendingAt = null;
   prog.updatedAt = new Date();
+  // Completou os passos que o link pedia AGORA (talvez com evento/destaque):
+  // fica desbloqueado para sempre, mesmo que depois voltem a pedir mais.
+  const doneLink = await GatedLink.findOne({ code }).lean();
+  if (doneLink && !prog.doneAt && prog.completedSteps >= effectiveSteps(doneLink, await getGateConfig())) {
+    prog.doneAt = new Date();
+  }
   await prog.save();
 
   res.redirect('/l/' + code);
@@ -2873,7 +2949,7 @@ app.get('/api/gate/:code/reveal', async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
   const prog = await getOrCreateProgress(req.params.code, account, req, res);
-  if (prog.completedSteps < effectiveSteps(link, await getGateConfig())) {
+  if (!progressDone(prog, link, await getGateConfig())) {
     return res.status(403).json({ error: 'Ainda faltam passos' });
   }
   if (!prog.revealedAt) {
@@ -3059,8 +3135,8 @@ app.get('/api/gateauth/progress', async (req, res) => {
         label: link.label || '',
         name: link.name || '',
         totalSteps: effectiveSteps(link, cfg),
-        completedSteps: p.completedSteps,
-        done: p.completedSteps >= effectiveSteps(link, cfg),
+        completedSteps: progressDone(p, link, cfg) ? Math.max(p.completedSteps, effectiveSteps(link, cfg)) : p.completedSteps,
+        done: progressDone(p, link, cfg),
         revealed: !!p.revealedAt,
         updatedAt: p.updatedAt
       };
