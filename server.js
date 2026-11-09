@@ -757,7 +757,8 @@ const LINKVERTISE_ID = 3040044; // ID Linkvertise fixo do dono do site
 
 // Reads the login cookie, returns the account (or null). Doesn't end the
 // response — the caller decides what to do if it comes back null.
-const GATE_SESSION_MAX_IDLE_MS = 90 * 24 * 60 * 60 * 1000; // sessão expira após 90 dias sem uso
+const GATE_SESSION_MAX_IDLE_MS = 365 * 24 * 60 * 60 * 1000; // sessão expira após 1 ano sem uso
+const GATE_COOKIE_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 async function getGateAccount(req) {
   const token = req.cookies && req.cookies[GATE_TOKEN_COOKIE];
   if (!token || typeof token !== 'string') return null;
@@ -2444,21 +2445,22 @@ app.post('/api/bot/gate-pass/sync', botAuth, async (req, res) => {
   res.json({ ...(await buildPassData(discordId)), sync });
 });
 
+// ─── Lógica partilhada entre o bot do Discord e o site ─────────────────────
+// Cada função devolve { status, body } para os dois sítios responderem igual.
+
 // Desbloquear um link com o passe (gasta 1 slot; "ilimitado" não gasta; já desbloqueado não gasta)
-app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) => {
-  const discordId = bodyDiscordId(req);
-  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
-  const link = await GatedLink.findOne({ code: req.params.code });
-  if (!link) return res.status(404).json({ error: 'Link not found' });
+async function gatePremiumUnlock(code, discordId) {
+  const link = await GatedLink.findOne({ code });
+  if (!link) return { status: 404, body: { error: 'Link not found' } };
   const cfg = await getGateConfig();
 
   if (await isUnlockedFor(link, discordId, cfg)) {
     const d = await buildPassData(discordId);
-    return res.json({ targetUrl: link.targetUrl, spent: false, unlimited: d.unlimited, remaining: d.remaining });
+    return { status: 200, body: { targetUrl: link.targetUrl, spent: false, unlimited: d.unlimited, remaining: d.remaining } };
   }
 
   const data = await buildPassData(discordId);
-  if (!data.unlimited && data.remaining <= 0) return res.status(403).json({ error: 'no_slots', ...data });
+  if (!data.unlimited && data.remaining <= 0) return { status: 403, body: { error: 'no_slots', ...data } };
 
   let spent = false;
   if (!data.unlimited) {
@@ -2467,7 +2469,7 @@ app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) 
       { discordId, $expr: { $lt: [{ $size: '$spentCodes' }, data.slots] }, spentCodes: { $ne: link.code } },
       { $addToSet: { spentCodes: link.code, unlockedCodes: link.code } }
     );
-    if (!r.modifiedCount) return res.status(403).json({ error: 'no_slots', ...(await buildPassData(discordId)) });
+    if (!r.modifiedCount) return { status: 403, body: { error: 'no_slots', ...(await buildPassData(discordId)) } };
     spent = true;
   } else {
     await GatePass.updateOne({ discordId }, { $addToSet: { unlockedCodes: link.code } });
@@ -2480,47 +2482,137 @@ app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) 
   );
   await GatedLink.updateOne({ code: link.code }, { $inc: { clicks: 1 } });
   const after = await buildPassData(discordId);
-  res.json({ targetUrl: link.targetUrl, spent, unlimited: after.unlimited, remaining: after.remaining });
-});
+  return { status: 200, body: { targetUrl: link.targetUrl, spent, unlimited: after.unlimited, remaining: after.remaining } };
+}
 
 // ── Ligar a conta Roblox (prova: código na descrição do perfil) ──
 const ROBLOX_CODE_MINUTES = 15;
-app.post('/api/bot/roblox/start', botAuth, async (req, res) => {
-  const discordId = bodyDiscordId(req);
-  const username = String((req.body && req.body.username) || '').trim();
-  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
-  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return res.status(400).json({ error: 'That is not a valid Roblox username.' });
-  if (await GateRoblox.exists({ discordId, verifiedAt: { $ne: null } })) return res.status(409).json({ error: 'already_linked' });
+async function gateRobloxStart(discordId, username) {
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return { status: 400, body: { error: 'That is not a valid Roblox username.' } };
+  if (await GateRoblox.exists({ discordId, verifiedAt: { $ne: null } })) return { status: 409, body: { error: 'already_linked' } };
   let user;
   try { user = await robloxLookupUser(username); }
-  catch (e) { return res.status(502).json({ error: 'Could not reach Roblox right now. Try again in a minute.' }); }
-  if (!user) return res.status(404).json({ error: 'Roblox user not found. Check the username.' });
-  if (await GateRoblox.exists({ robloxId: user.id, discordId: { $ne: discordId } })) return res.status(409).json({ error: 'roblox_taken' });
+  catch (e) { return { status: 502, body: { error: 'Could not reach Roblox right now. Try again in a minute.' } }; }
+  if (!user) return { status: 404, body: { error: 'Roblox user not found. Check the username.' } };
+  if (await GateRoblox.exists({ robloxId: user.id, discordId: { $ne: discordId } })) return { status: 409, body: { error: 'roblox_taken' } };
   const code = 'verify-' + crypto.randomBytes(4).toString('hex');
   await GateRoblox.updateOne({ discordId }, {
     $set: { pendingCode: code, pendingRobloxId: user.id, pendingName: user.name, pendingAt: new Date() }
   }, { upsert: true });
-  res.json({ robloxName: user.name, code, expiresInMinutes: ROBLOX_CODE_MINUTES });
-});
-app.post('/api/bot/roblox/verify', botAuth, async (req, res) => {
-  const discordId = bodyDiscordId(req);
-  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  return { status: 200, body: { robloxName: user.name, code, expiresInMinutes: ROBLOX_CODE_MINUTES } };
+}
+async function gateRobloxVerify(discordId) {
   const rb = await GateRoblox.findOne({ discordId });
   const fresh = rb && rb.pendingCode && rb.pendingAt && (Date.now() - rb.pendingAt.getTime()) <= ROBLOX_CODE_MINUTES * 60 * 1000;
-  if (!fresh) return res.status(400).json({ error: rb && rb.pendingCode ? 'The code expired. Run /link-roblox again.' : 'no_pending' });
+  if (!fresh) return { status: 400, body: { error: rb && rb.pendingCode ? 'The code expired. Run /link-roblox again.' : 'no_pending' } };
   let desc;
   try { desc = await robloxDescription(rb.pendingRobloxId); }
-  catch (e) { return res.status(502).json({ error: 'Could not reach Roblox right now. Try again in a minute.' }); }
+  catch (e) { return { status: 502, body: { error: 'Could not reach Roblox right now. Try again in a minute.' } }; }
   if (!desc.toLowerCase().includes(rb.pendingCode.toLowerCase())) {
-    return res.status(400).json({ error: 'code_not_found', robloxName: rb.pendingName, code: rb.pendingCode });
+    return { status: 400, body: { error: 'code_not_found', robloxName: rb.pendingName, code: rb.pendingCode } };
   }
-  if (await GateRoblox.exists({ robloxId: rb.pendingRobloxId, discordId: { $ne: discordId } })) return res.status(409).json({ error: 'roblox_taken' });
+  if (await GateRoblox.exists({ robloxId: rb.pendingRobloxId, discordId: { $ne: discordId } })) return { status: 409, body: { error: 'roblox_taken' } };
   rb.robloxId = rb.pendingRobloxId; rb.robloxName = rb.pendingName; rb.verifiedAt = new Date();
   rb.pendingCode = null; rb.pendingRobloxId = null; rb.pendingName = ''; rb.pendingAt = null;
   await rb.save();
   let sync;
   try { sync = await syncRobloxPurchases(discordId); } catch (e) { sync = { linked: true, robloxName: rb.robloxName, credited: [], private: false }; }
-  res.json({ ...(await buildPassData(discordId)), robloxName: rb.robloxName, sync });
+  return { status: 200, body: { ...(await buildPassData(discordId)), robloxName: rb.robloxName, sync } };
+}
+
+// ── Rotas do bot (só chamam a lógica partilhada) ──
+const sendResult = (res, r) => res.status(r.status).json(r.body);
+app.post('/api/bot/gated-links/:code/premium-unlock', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  sendResult(res, await gatePremiumUnlock(req.params.code, discordId));
+});
+app.post('/api/bot/roblox/start', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  sendResult(res, await gateRobloxStart(discordId, String((req.body && req.body.username) || '').trim()));
+});
+app.post('/api/bot/roblox/verify', botAuth, async (req, res) => {
+  const discordId = bodyDiscordId(req);
+  if (!discordId) return res.status(400).json({ error: 'Invalid Discord id' });
+  sendResult(res, await gateRobloxVerify(discordId));
+});
+
+// ════════════════════════════════════════════════════════════════
+// ─── Página pública "Links & Passes" (/passes) ────────────────
+// Mesmos dados do bot, mas para o browser: a pessoa é reconhecida pelo
+// cookie do login com Discord (gate_token), nunca por um ID enviado por ela.
+// ════════════════════════════════════════════════════════════════
+const passesLimiter = makeLimiter({
+  windowMs: 60 * 1000, max: 20,
+  key: (req) => (req.cookies && req.cookies[GATE_TOKEN_COOKIE]) || getClientIp(req),
+  message: 'Too many requests. Try again in a minute.'
+});
+
+const publicTiers = () => GATE_PASS_TIERS.map(t => ({ robux: t.robux, slots: t.slots || 0, unlimited: !!t.unlimited, gamePassId: t.gamePassId || null }));
+
+// Lista de links (sem o destino final nem os URLs dos passos) + evento + destaque
+app.get('/api/passes/links', async (req, res) => {
+  const [items, cfg] = await Promise.all([GatedLink.find({}, '-targetUrl').sort({ createdAt: -1 }).lean(), getGateConfig()]);
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    links: items.map(l => botView(l, cfg)),
+    event: cfg.event ? { name: cfg.event.name, factor: cfg.event.factor, endsAt: cfg.event.endsAt } : null,
+    featuredPercent: cfg.featured ? cfg.featured.percent : null
+  });
+});
+
+// Quem sou eu + o meu passe. Sem login devolve só os escalões.
+app.get('/api/passes/me', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const account = await getGateAccount(req);
+  if (!account) {
+    return res.json({ loggedIn: false, tiers: publicTiers(), firstBonus: { minSlots: GATE_FIRST_BONUS_MIN_SLOTS, extra: GATE_FIRST_BONUS_EXTRA } });
+  }
+  res.cookie(GATE_TOKEN_COOKIE, account.sessionToken, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: GATE_COOKIE_MAX_AGE_MS });
+  const id = account.discordId;
+  const [data, pass] = await Promise.all([buildPassData(id), GatePass.findOne({ discordId: id }).lean()]);
+  const codes = pass ? pass.unlockedCodes : [];
+  const spent = pass ? pass.spentCodes : [];
+  const links = codes.length ? await GatedLink.find({ code: { $in: codes } }, 'code name label').lean() : [];
+  const nameOf = new Map(links.map(l => [l.code, l.name || l.label || 'Link ' + l.code]));
+  const purchases = (pass ? pass.purchases : []).slice().sort((x, y) => new Date(x.at || 0) - new Date(y.at || 0)).map(p => p.robux);
+  res.json({
+    loggedIn: true,
+    user: { discordId: id, discordTag: account.discordTag, avatar: account.avatar },
+    ...data,
+    purchases,
+    supporter: purchases.length > 0,
+    unlockedCodes: codes,
+    usedNames: spent.map(c => nameOf.get(c) || 'Link ' + c),
+    unlockedCount: codes.length
+  });
+});
+
+// Ligar a conta Roblox
+app.post('/api/passes/roblox/start', passesLimiter, async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  sendResult(res, await gateRobloxStart(account.discordId, String((req.body && req.body.username) || '').trim()));
+});
+app.post('/api/passes/roblox/verify', passesLimiter, async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  sendResult(res, await gateRobloxVerify(account.discordId));
+});
+
+// "Check my purchases": volta a ler os gamepasses na Roblox
+app.post('/api/passes/sync', passesLimiter, async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  let sync;
+  try { sync = await syncRobloxPurchases(account.discordId); }
+  catch (e) { return res.status(502).json({ error: 'Could not reach Roblox right now' }); }
+  res.json({ ...(await buildPassData(account.discordId)), sync });
+});
+
+// 💎 Skip steps: desbloqueia com o passe e devolve o link final só a quem o pediu
+app.post('/api/passes/unlock/:code', passesLimiter, async (req, res) => {
+  const account = await requireGateAccount(req, res); if (!account) return;
+  res.set('Cache-Control', 'no-store');
+  sendResult(res, await gatePremiumUnlock(req.params.code, account.discordId));
 });
 
 // Foto pública do link (usada pelo painel do Discord)
@@ -2893,12 +2985,12 @@ app.get('/api/gateauth/discord', (req, res) => {
 app.get('/api/gateauth/callback', async (req, res) => {
   const { code, error, state } = req.query;
   const stateFrom = oauthStateCheck(req, res, 'gate_oauth', state);
-  if (error || !code || typeof code !== 'string' || stateFrom === null) return res.redirect('/profile?auth=error');
+  if (error || !code || typeof code !== 'string' || stateFrom === null) return res.redirect('/passes?auth=error');
   try {
     const tokens = await discordTokenExchange(code, GATE_DISCORD_REDIRECT);
-    if (tokens.error) return res.redirect('/profile?auth=error');
+    if (tokens.error) return res.redirect('/passes?auth=error');
     const profile = await discordGetUser(tokens.access_token);
-    if (!profile.id) return res.redirect('/profile?auth=error');
+    if (!profile.id) return res.redirect('/passes?auth=error');
     const avatarUrl = profile.avatar
       ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png?size=128`
       : `https://cdn.discordapp.com/embed/avatars/${(parseInt(profile.id) >> 22) % 6}.png`;
@@ -2914,7 +3006,8 @@ app.get('/api/gateauth/callback', async (req, res) => {
       account.avatar = avatarUrl;
       account.discordTag = profile.username || profile.global_name || account.discordTag;
     }
-    account.sessionToken = uuidv4() + '-' + uuidv4();
+    // Reutiliza o token que já existe: entrar noutro aparelho não desliga os outros.
+    if (!account.sessionToken) account.sessionToken = uuidv4() + '-' + uuidv4();
     account.lastSeen = new Date();
     await account.save();
 
@@ -2925,15 +3018,16 @@ app.get('/api/gateauth/callback', async (req, res) => {
 
     res.cookie(GATE_TOKEN_COOKIE, account.sessionToken, {
       httpOnly: true, secure: true, sameSite: 'lax',
-      maxAge: 90 * 24 * 60 * 60 * 1000 // 90 dias
+      maxAge: GATE_COOKIE_MAX_AGE_MS // 1 ano
     });
 
     const from = /^[A-Za-z0-9_-]{0,32}$/.test(stateFrom) ? stateFrom : '';
     if (from === '__lv__') return res.redirect('/linkvertise');
-    res.redirect(from ? `/l/${from}` : '/profile');
+    if (from === '__passes__') return res.redirect('/passes');
+    res.redirect(from ? `/l/${from}` : '/passes');
   } catch (e) {
     console.error('Gate Discord OAuth error:', e.message);
-    res.redirect('/profile?auth=error');
+    res.redirect('/passes?auth=error');
   }
 });
 
@@ -2963,6 +3057,7 @@ app.get('/api/gateauth/progress', async (req, res) => {
       return {
         code: p.code,
         label: link.label || '',
+        name: link.name || '',
         totalSteps: effectiveSteps(link, cfg),
         completedSteps: p.completedSteps,
         done: p.completedSteps >= effectiveSteps(link, cfg),
@@ -3029,9 +3124,8 @@ app.get('/api/admin/linkvertise', adminAuth, async (req, res) => {
   });
 });
 
-app.get('/profile', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'profile.html'));
-});
+// A antiga página de perfil foi substituída pela página Links & Passes.
+app.get('/profile', (req, res) => res.redirect('/passes'));
 
 // ── Helpers ──────────────────────────────────────────────────
 function pChatId(a, b) { return [a, b].sort().join('_'); }
@@ -3733,6 +3827,11 @@ app.get('/links', (req, res) => {
 // Página com o gerador de links monetizados Linkvertise (ID fixo do dono do site).
 app.get('/linkvertise', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'linkvertise.html'));
+});
+
+// Página pública com a lista de links e os passes (login com Discord).
+app.get(['/passes', '/all-links'], (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'links-and-passes.html'));
 });
 
 // Página de donations.
