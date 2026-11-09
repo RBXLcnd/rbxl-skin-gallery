@@ -2249,6 +2249,42 @@ app.post('/api/admin/gated-links', adminAuth, async (req, res) => {
 });
 
 // Editar nome / foto de um link já criado (painel de admin do site)
+// Muda o número de passos de um link já criado.
+// - Quem JÁ ABRIU o link (ou já tinha feito todos os passos que ele pedia) fica com ele aberto para sempre,
+//   mesmo que agora peça mais passos.
+// - Quem estava a meio passa a precisar dos passos novos (continua de onde ficou).
+// - Aumentar cria os links de Linkvertise dos passos novos sozinho; diminuir tira os últimos.
+async function changeGateSteps(link, newCount) {
+  const oldCount = link.steps.length;
+  if (newCount === oldCount) return { changed: false, oldSteps: oldCount, newSteps: newCount, protectedCount: 0 };
+
+  // 1) Guarda "já completou" para quem cumpria o que o link pedia ANTES da mudança
+  //    (inclui quem acabou os passos mas ainda não tinha carregado em abrir o link).
+  const cfg = await getGateConfig(true);
+  const oldRequired = effectiveSteps(link, cfg);
+  await GatedProgress.updateMany(
+    { code: link.code, doneAt: null, revealedAt: null, completedSteps: { $gte: oldRequired } },
+    { $set: { doneAt: new Date() } }
+  );
+
+  // 2) Ajusta os passos
+  if (newCount > oldCount) {
+    for (let n = oldCount + 1; n <= newCount; n++) {
+      link.steps.push({ linkvertiseUrl: buildLinkvertiseUrl(`${SITE_URL}/api/gate/${link.code}/step/${n}/confirm`) });
+    }
+  } else {
+    link.steps.splice(newCount, oldCount - newCount);
+  }
+  await link.save();
+  invalidateGateConfig();
+
+  // 3) Quantas pessoas ficam com o link aberto à conta da regra
+  const protectedCount = await GatedProgress.countDocuments({
+    code: link.code, $or: [{ doneAt: { $ne: null } }, { revealedAt: { $ne: null } }]
+  });
+  return { changed: true, oldSteps: oldCount, newSteps: newCount, protectedCount };
+}
+
 app.patch('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   const link = await GatedLink.findOne({ code: req.params.code });
   if (!link) return res.status(404).json({ error: 'Link não encontrado' });
@@ -2256,12 +2292,18 @@ app.patch('/api/admin/gated-links/:code', adminAuth, async (req, res) => {
   try {
     if (typeof name === 'string') { link.name = name.trim().slice(0, 100); await link.save(); }
     if (Array.isArray(tags)) await GatedLink.updateOne({ code: link.code }, { $set: { tags: await validGateTagIds(tags) } });
+    let stepsChange = null;
+    if (req.body.stepCount !== undefined && req.body.stepCount !== null && req.body.stepCount !== '') {
+      const n = validStepCount(req.body.stepCount);
+      if (!n) return res.status(400).json({ error: 'O número de passos tem de ser entre 1 e 20' });
+      stepsChange = await changeGateSteps(link, n);
+    }
     if (removeImage) {
       await GatedImage.deleteOne({ code: link.code });
       await GatedLink.updateOne({ code: link.code }, { $set: { hasImage: false }, $inc: { imageVersion: 1 } });
     }
     if (imageData) await storeGatedImageFromDataUrl(link.code, imageData);
-    res.json(await GatedLink.findOne({ code: link.code }).lean());
+    res.json({ ...(await GatedLink.findOne({ code: link.code }).lean()), stepsChange });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
