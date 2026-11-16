@@ -3382,6 +3382,65 @@ app.post('/api/admin/rewards-config', adminAuth, async (req, res) => {
   res.json({ streak: streakCfgOut(d), invite: inviteCfgOut(d), weekly: weeklyCfgOut(d) });
 });
 
+// ─── Admin: dar descontos de passos a pessoas específicas ─────────
+// POST   /api/admin/discounts      { discordIds: [...], percent: 1-100, days: 1-365 }
+// GET    /api/admin/discounts      descontos de admin ainda ativos
+// DELETE /api/admin/discounts/:id  retira um desconto de admin
+// Usa o mesmo array GateReward.discounts que o streak/convites/top semanal,
+// por isso soma com eles (máx. 100%) e expira sozinho pelo endsAt.
+app.post('/api/admin/discounts', adminAuth, async (req, res) => {
+  const b = req.body || {};
+  const ids = [...new Set((Array.isArray(b.discordIds) ? b.discordIds : []).map(String))]
+    .filter(id => /^\d{15,25}$/.test(id)).slice(0, 100);
+  const percent = Math.round(Number(b.percent));
+  const days = Math.round(Number(b.days));
+  if (!ids.length) return res.status(400).json({ error: 'Nenhum ID Discord válido.' });
+  if (!(percent >= 1 && percent <= 100)) return res.status(400).json({ error: 'Percentagem inválida (1-100).' });
+  if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: 'Dias inválidos (1-365).' });
+
+  // só quem já entrou no site com Discord (evita criar registos para IDs errados)
+  const known = new Set((await GateAccount.find({ discordId: { $in: ids } }, 'discordId').lean()).map(a => a.discordId));
+  const skipped = ids.filter(id => !known.has(id));
+  const endsAt = new Date(Date.now() + days * 24 * 3600 * 1000);
+  for (const discordId of ids.filter(id => known.has(id))) {
+    await GateReward.updateOne(
+      { discordId },
+      { $push: { discounts: { percent, endsAt, source: 'admin' } }, $set: { updatedAt: new Date() } },
+      { upsert: true }
+    );
+  }
+  res.json({ ok: true, granted: known.size, skipped, endsAt });
+});
+
+app.get('/api/admin/discounts', adminAuth, async (req, res) => {
+  const now = new Date();
+  const docs = await GateReward.find(
+    { discounts: { $elemMatch: { source: 'admin', endsAt: { $gt: now } } } }, 'discordId discounts'
+  ).lean();
+  const accs = await GateAccount.find({ discordId: { $in: docs.map(d => d.discordId) } }, 'discordId discordTag').lean();
+  const tagOf = new Map(accs.map(a => [a.discordId, a.discordTag]));
+  const discounts = [];
+  for (const d of docs) {
+    for (const x of d.discounts || []) {
+      if (x.source === 'admin' && x.endsAt && new Date(x.endsAt) > now) {
+        discounts.push({ id: String(x._id), discordId: d.discordId, discordTag: tagOf.get(d.discordId) || '', percent: x.percent, endsAt: x.endsAt });
+      }
+    }
+  }
+  discounts.sort((a, b) => new Date(a.endsAt) - new Date(b.endsAt));
+  res.json({ discounts });
+});
+
+app.delete('/api/admin/discounts/:id', adminAuth, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'ID inválido' });
+  const r = await GateReward.updateOne(
+    { discounts: { $elemMatch: { _id: req.params.id, source: 'admin' } } },
+    { $pull: { discounts: { _id: req.params.id, source: 'admin' } } }
+  );
+  if (!r.modifiedCount) return res.status(404).json({ error: 'Desconto não encontrado' });
+  res.json({ ok: true });
+});
+
 // ─── Admin: anti-bypass do Linkvertise ─────────────────────────
 app.get('/api/admin/anti-bypass', adminAuth, async (req, res) => {
   const cfg = await getGateConfig(true);
