@@ -619,6 +619,36 @@
       padding: 8px 0;
     }
 
+    /* ── Unlocked links strip (links desbloqueados no /passes) ── */
+    .unlocked-strip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .unlocked-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 10px; flex-wrap: wrap;
+    }
+    .unlocked-title { font-size: 14px; font-weight: 600; color: var(--text); }
+    .unlocked-title .cnt {
+      background: var(--accent-dim); color: var(--accent);
+      border-radius: 999px; padding: 1px 8px; font-size: 12px; margin-left: 6px;
+    }
+    .unlocked-all { font-size: 12px; color: var(--accent); text-decoration: none; }
+    .unlocked-all:hover { text-decoration: underline; }
+    .unlocked-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .unlocked-item {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 12px; font-size: 13px;
+      color: var(--text); text-decoration: none; max-width: 100%;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .unlocked-item:hover { border-color: var(--accent); background: var(--accent-glow); }
+    .unlocked-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
     /* ── Search ── */
     .search-bar-wrap {
       margin-bottom: 10px;
@@ -1127,6 +1157,15 @@
     <button class="tab-btn" onclick="window.open('/partner','_blank')"><span class="tab-icon">💑</span> Partner</button>
     <button class="tab-btn" onclick="window.open('/profile','_blank')"><span class="tab-icon">🔗</span> My Links</button>
   </nav>
+
+  <!-- ── Links desbloqueados no /passes (só aparece com login Discord e 1+ link) ── -->
+  <section class="unlocked-strip" id="unlocked-strip" hidden>
+    <div class="unlocked-head">
+      <div class="unlocked-title">🔓 Your unlocked links<span class="cnt" id="unlocked-count">0</span></div>
+      <a class="unlocked-all" href="/passes">See all in Links &amp; Passes →</a>
+    </div>
+    <div class="unlocked-list" id="unlocked-list"></div>
+  </section>
 
   <!-- ── Persistent Search Bar ── -->
   <div class="search-bar-wrap">
@@ -3373,12 +3412,39 @@
     }
   }
 
+  // ── Links já desbloqueados no /passes ────────────────────────
+  // Usa o mesmo endpoint do separador "Completed" do /passes. Sem login
+  // (ou sem links desbloqueados) a secção fica escondida.
+  const UNLOCKED_MAX = 8;
+  async function loadUnlockedLinks() {
+    const strip = document.getElementById('unlocked-strip');
+    if (!strip) return;
+    try {
+      const data = await api('/api/gateauth/progress');
+      const done = Array.isArray(data) ? data.filter(function(p) { return p.done || p.revealed; }) : [];
+      if (!done.length) { strip.hidden = true; return; }
+      document.getElementById('unlocked-count').textContent = done.length;
+      const shown = done.slice(0, UNLOCKED_MAX).map(function(p) {
+        const name = p.name || p.label || ('Link ' + p.code);
+        return '<a class="unlocked-item" href="/l/' + encodeURIComponent(p.code) + '"><span>🔓 ' + h(name) + '</span></a>';
+      });
+      if (done.length > UNLOCKED_MAX) {
+        shown.push('<a class="unlocked-item" href="/passes"><span>+' + (done.length - UNLOCKED_MAX) + ' more</span></a>');
+      }
+      document.getElementById('unlocked-list').innerHTML = shown.join('');
+      strip.hidden = false;
+    } catch (e) {
+      strip.hidden = true;
+    }
+  }
+
   // ── Init ─────────────────────────────────────────────────────
   checkDisclaimer();
   initTheme();
   loadStats();
   loadTags();
   loadHighlights();
+  loadUnlockedLinks();
   autoRedeemFromUrl();
   const urlParams = new URLSearchParams(location.search);
   const sharedSkin = urlParams.get('skin');
