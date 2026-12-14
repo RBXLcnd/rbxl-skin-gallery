@@ -1124,9 +1124,13 @@ function progressItem(p) {
   const pct = Math.min(100, Math.round((p.completedSteps / total) * 100));
   const ready = p.done || p.revealed;
   const chip = ready ? `<span class="tag best">${tr('chipUnlocked')}</span>` : `<span class="tag pin">${tr('chipSteps', p.completedSteps, total)}</span>`;
+  // Reutiliza a mesma miniatura da lista principal também em Continue e Completed.
+  const linkData = LINKS.find((l) => l.code === p.code);
+  const imageData = linkData ? { ...p, ...linkData } : p;
   return `<li class="row">
+      ${thumb(imageData)}
       <div class="info">
-        <h3>${esc(p.name || p.label || `Link ${p.code}`)} ${chip}</h3>
+        <h3>${esc(p.name || p.label || (linkData && nameOf(linkData)) || `Link ${p.code}`)} ${chip}</h3>
         <div class="pbar ${ready ? 'done' : ''}"><i style="width:${ready ? 100 : pct}%"></i></div>
         ${p.updatedAt ? `<div class="stats"><span>${tr('updated', esc(new Date(p.updatedAt).toLocaleString(LOCALE())))}</span></div>` : ''}
       </div>
