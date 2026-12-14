@@ -446,6 +446,7 @@ const T = {
     startUnlocking: 'Start unlocking', unlock: 'Unlock',
     loadingLinks: 'Loading links…', linksError: 'Could not load the links right now.', tryAgain: 'Try again',
     noLinks: 'No links yet. New links appear here as soon as they are added.',
+    allUnlocked: 'You unlocked every link! Find them in the menu → ✓ Completed.',
     noMatch: (q) => `No link matches “${q}”. Clear the search to see all links.`,
     showMore: (n) => `Show ${fmt(n)} more link${s1(n)}`,
     cutHalf: 'only half the steps', cutPct: (p) => `${p}% fewer steps`,
@@ -558,6 +559,7 @@ const T = {
     startUnlocking: 'Começar a desbloquear', unlock: 'Desbloquear',
     loadingLinks: 'A carregar links…', linksError: 'Não foi possível carregar os links agora.', tryAgain: 'Tentar outra vez',
     noLinks: 'Ainda não há links. Os novos links aparecem aqui assim que forem adicionados.',
+    allUnlocked: 'Já desbloqueaste todos os links! Estão no menu → ✓ Concluídos.',
     noMatch: (q) => `Nenhum link corresponde a “${q}”. Limpa a pesquisa para ver todos os links.`,
     showMore: (n) => `Mostrar mais ${fmt(n)} link${s1(n)}`,
     cutHalf: 'só metade dos passos', cutPct: (p) => `${p}% menos passos`,
@@ -733,6 +735,15 @@ function sorted() {
   return [...LINKS].sort(by);
 }
 
+const isDoneProg = (p) => p.done || p.revealed;
+function unlockedCodes() {
+  const set = new Set();
+  if (!ME.loggedIn) return set;
+  PROGRESS.filter(isDoneProg).forEach((p) => set.add(p.code));
+  (ME.unlockedCodes || []).forEach((c) => set.add(c));   // desbloqueados com passe
+  return set;
+}
+
 function renderLinks() {
   const list = $('list'), hero = $('hero'), more = $('more');
   hero.className = 'hero'; hero.innerHTML = '';
@@ -745,7 +756,8 @@ function renderLinks() {
     return;
   }
 
-  const all = sorted();
+  const doneCodes = unlockedCodes();
+  const all = sorted().filter((l) => !doneCodes.has(l.code));
   const q = state.query.trim().toLowerCase();
   const matches = q ? all.filter((l) => nameOf(l).toLowerCase().includes(q)) : all;
 
@@ -773,7 +785,7 @@ function renderLinks() {
   const limit = state.expanded || q ? rows.length : Math.max(0, PAGE_SIZE - (pin ? 1 : 0));
   const shown = rows.slice(0, limit);
   if (!all.length) {
-    list.innerHTML = `<li class="note">${tr('noLinks')}</li>`;
+    list.innerHTML = `<li class="note">${LINKS.length ? tr('allUnlocked') : tr('noLinks')}</li>`;
   } else if (!matches.length) {
     list.innerHTML = `<li class="note">${tr('noMatch', esc(state.query))}</li>`;
   } else {
@@ -824,7 +836,7 @@ async function loadLinks() {
   STREAK_RULE = r.data.streakRule || null;
   INVITE_RULE = r.data.inviteRule || null;
   LINKS_STATE = 'ok';
-  renderEvent(); renderLinks(); renderStreak(); renderInvite();
+  renderEvent(); renderLinks(); renderProgress(); renderStreak(); renderInvite();
 }
 
 /* 💎 Skip steps */
@@ -1116,9 +1128,11 @@ function progressItem(p) {
       <div class="info">
         <h3>${esc(p.name || p.label || `Link ${p.code}`)} ${chip}</h3>
         <div class="pbar ${ready ? 'done' : ''}"><i style="width:${ready ? 100 : pct}%"></i></div>
-        <div class="stats"><span>${tr('updated', esc(new Date(p.updatedAt).toLocaleString(LOCALE())))}</span></div>
+        ${p.updatedAt ? `<div class="stats"><span>${tr('updated', esc(new Date(p.updatedAt).toLocaleString(LOCALE())))}</span></div>` : ''}
       </div>
-      <div class="actions"><a class="btn ${ready ? 'primary' : 'ghost'}" href="/l/${esc(p.code)}">${ready ? tr('viewLink') : tr('continueBtn')}</a></div>
+      <div class="actions">${p.viaPass
+        ? `<button class="btn primary" type="button" data-skip="${esc(p.code)}">${tr('getLink')}</button>`
+        : `<a class="btn ${ready ? 'primary' : 'ghost'}" href="/l/${esc(p.code)}">${ready ? tr('viewLink') : tr('continueBtn')}</a>`}</div>
     </li>`;
 }
 function renderProgress() {
@@ -1131,6 +1145,12 @@ function renderProgress() {
   }
   const isDone = (p) => p.done || p.revealed;
   const a = PROGRESS.filter((p) => !isDone(p)), b = PROGRESS.filter(isDone);
+  // links desbloqueados com o passe que não estejam no progresso
+  const have = new Set(b.map((p) => p.code));
+  (ME.unlockedCodes || []).forEach((code) => {
+    const l = LINKS.find((x) => x.code === code);
+    if (l && !have.has(code)) b.push({ code, name: l.name, done: true, viaPass: true });
+  });
   $('cntContinue').textContent = a.length; $('cntDone').textContent = b.length;
   cont.innerHTML = a.length ? a.map(progressItem).join('')
     : `<li class="note">${tr('nothingProgress')}</li>`;
